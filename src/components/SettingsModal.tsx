@@ -52,6 +52,7 @@ import { THEME_LIST } from '../config/themes';
 import type { AuthSession } from '../services/auth';
 import { isIndexedDBSupported } from '../services/idb';
 import { formatBytes } from '../services/storage';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type SettingsTab = 'appearance' | 'models' | 'voice' | 'about';
 
@@ -1122,6 +1123,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div>Max buffer: <span className="text-white font-mono tabular-nums">{webgpu?.maxBufferSizeMB ? `${webgpu.maxBufferSizeMB} MB` : '—'}</span></div>
                   <div>IndexedDB: <span className="text-white font-mono">{isIndexedDBSupported() ? 'Supported' : 'Fallback'}</span></div>
                   <div>Network: <span className={isOnline ? 'text-emerald-300' : 'text-amber-300'}>{isOnline ? 'Online' : 'Offline'}</span></div>
+                </div>
+              </div>
+
+              <div className="glass-card rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold text-white">Install on Home Screen</div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Launch Asher AI Bot full-screen like a native app with offline shell support.
+                    </p>
+                  </div>
+                  <div className="w-full sm:w-auto">
+                    <PWAInstallButton compact label="Install App" showFallback showInstalledState />
+                  </div>
                 </div>
               </div>
 

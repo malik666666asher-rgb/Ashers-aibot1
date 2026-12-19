@@ -94,9 +94,12 @@ export default defineConfig(() => {
             },
           ],
         },
+        // Production builds (GitHub Pages, Cloudflare Pages, published URL, vite preview)
+        // always generate dist/sw.js and dist/manifest.webmanifest. Disabled in dev so
+        // vite-plugin-pwa does not call import.meta.hot.send('vite-pwa-plugin:dev-ready')
+        // when the preview proxy has no HMR WebSocket connection.
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

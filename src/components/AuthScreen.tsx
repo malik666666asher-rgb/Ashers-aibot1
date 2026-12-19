@@ -25,6 +25,7 @@ import {
   type AuthSession,
 } from '../services/auth';
 import { AIOrb } from './AIOrb';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthScreenProps {
   isOnline: boolean;
@@ -333,15 +334,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </section>
         </div>
 
-        {/* Skip shortcut & honest local-only privacy notice */}
-        <div className="flex flex-col items-center gap-2 text-center">
-          <button
-            type="button"
-            onClick={handleGuestEnter}
-            className="text-xs font-medium text-slate-300 hover:text-[var(--theme-accent)] underline underline-offset-4 transition-colors min-h-[36px] px-3"
-          >
-            Skip sign-in and open Asher AI Bot
-          </button>
+        {/* Skip shortcut, Install App & honest local-only privacy notice */}
+        <div className="flex flex-col items-center gap-2.5 text-center">
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleGuestEnter}
+              className="text-xs font-medium text-slate-300 hover:text-[var(--theme-accent)] underline underline-offset-4 transition-colors min-h-[38px] px-3"
+            >
+              Skip sign-in and open Asher AI Bot
+            </button>
+            <PWAInstallButton compact label="Add to Home Screen" showInstalledState />
+          </div>
           <p className="text-[11px] text-slate-400 max-w-lg leading-relaxed">
             Your chat history and notes stay saved <strong>only on this device</strong> (IndexedDB &amp; localStorage). Google Sign-In displays your profile locally and does not sync chats across devices.
           </p>

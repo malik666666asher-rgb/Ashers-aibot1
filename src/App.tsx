@@ -1336,7 +1336,10 @@ export default function App() {
               </div>
 
               <div className="hidden sm:block">
-                <PWAInstallButton compact showFallback={false} />
+                <PWAInstallButton compact label="Install App" showFallback />
+              </div>
+              <div className="sm:hidden">
+                <PWAInstallButton iconOnly showFallback />
               </div>
 
               <button
