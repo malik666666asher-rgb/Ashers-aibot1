@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover" />
+    <title>Asher AI Bot</title>
+    <meta name="application-name" content="Asher AI Bot" />
+    <meta
+      name="description"
+      content="Private, local-first AI assistant running entirely in your browser with WebLLM and WebGPU. Supports English, Urdu, and Roman Urdu."
+    />
+    <meta property="og:title" content="Asher AI Bot" />
+    <meta
+      property="og:description"
+      content="Private, local-first AI assistant running entirely in your browser with WebLLM and WebGPU. Supports English, Urdu, and Roman Urdu."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#0B0D10" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Asher AI Bot" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./pwa-192x192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Manrope:wght@400;500;600;700&family=Noto+Naskh+Arabic:wght@400;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body class="bg-[#0B0D10] text-[#F3F4F6] antialiased selection:bg-[#10A37F]/30 selection:text-white">
+    <div id="root">
+      <!-- Pre-hydration branded splash screen matching Android PWA theme -->
+      <div
+        style="height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0B0D10;color:#F3F4F6;font-family:'Plus Jakarta Sans',system-ui,sans-serif;"
+      >
+        <img src="./pwa-192x192.png" alt="Asher AI Bot" width="72" height="72" style="border-radius:18px;" />
+        <div style="font-size:20px;font-weight:700;letter-spacing:-0.02em;">Asher AI Bot</div>
+        <div style="font-size:12px;color:#9CA3AF;">Private local AI · Starting up</div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,11 +1,101 @@
-<div align="center">
+# Asher AI Bot
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+**Asher AI Bot** is a private, mobile-first Progressive Web App (PWA) AI chatbot that runs **100% locally in your browser** using **@mlc-ai/web-llm** and **WebGPU**.
 
-  <h1>Built with AI Studio</h2>
+- Zero API keys, zero paid APIs, zero cloud servers, zero logins, zero credits.
+- Automatically replies in the **exact same language** the user writes: **English**, **Urdu (`اردو`)** with automatic RTL rendering, or **Roman Urdu**.
+- Saves chat history locally in `localStorage`.
+- Caches downloaded AI models inside the browser for offline chatting after the first load.
+- Ready for **GitHub Pages**, **Cloudflare Pages**, and installable on Android, iOS, and desktop.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## How to Download This Project as a ZIP File
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+### Method 1: Push to GitHub, then Download ZIP
+1. Use the **GitHub** button in AI Studio to export/sync this project to a GitHub repository.
+2. Open your repository on GitHub.
+3. Click the green **Code** button.
+4. Click **Download ZIP**.
 
-</div>
+### Method 2: AI Studio Export
+1. In the AI Studio workspace toolbar, open the project menu (or **Export** / **Download** option) if available in your view.
+2. Save the project archive to your computer and extract it.
+
+Once extracted, run locally with:
+```bash
+npm install
+npm run dev
+```
+
+## Deploy Free on GitHub Pages (Included Workflow)
+
+This repository is preconfigured for GitHub Pages subpath hosting (`base: './'`, relative icon/manifest URLs, `public/.nojekyll`, `public/404.html`, and an automated GitHub Actions workflow at `.github/workflows/deploy-pages.yml`).
+
+1. Push this project to a GitHub repository (using the **GitHub** button in AI Studio or `git push`).
+2. In your GitHub repo, open **Settings → Pages**.
+3. Under **Build and deployment → Source**, choose **GitHub Actions**.
+4. Push to the `main` branch (or open **Actions → Deploy Asher AI Bot to GitHub Pages → Run workflow**).
+5. Name your repository **`asher-aibot`** so your live HTTPS app is available at:
+   `https://<your-username>.github.io/asher-aibot/`
+
+No API keys, secrets, or paid services are needed.
+
+## Deploy Free on Cloudflare Pages
+
+1. Push this project to GitHub (recommended repo name: `asher-aibot`).
+2. Go to [Cloudflare Dashboard](https://dash.cloudflare.com/) → **Workers & Pages** → **Create** → **Pages** → **Connect to Git**.
+3. Configure:
+   - **Project name:** `asher-aibot` (live URL: `https://asher-aibot.pages.dev`)
+   - **Framework preset:** `Vite`
+   - **Build command:** `npm run build`
+   - **Build output directory:** `dist`
+4. Click **Save and Deploy**.
+
+Included Cloudflare Pages files:
+- `public/_redirects` — SPA fallback (`/* /index.html 200`)
+- `public/_headers` — Proper caching headers for `/sw.js`, `/manifest.webmanifest`, and immutable `/assets/*`
+
+## Project Structure
+
+- `package.json` — Scripts and dependencies (`@mlc-ai/web-llm`, `react`, `react-markdown`, `vite-plugin-pwa`, Tailwind CSS)
+- `vite.config.ts` — Vite config with `base: './'`, PWA manifest generation, and Workbox service worker config (`sw.js`)
+- `index.html` — App entry point with relative icon paths, dark theme meta tags, and Urdu/English font imports
+- `public/` — App icons (`icon.svg`, `apple-touch-icon.png`, `pwa-192x192.png`, `pwa-512x512.png`, `pwa-maskable-512x512.png`), `.nojekyll`, `404.html`, `_redirects`, and `_headers`
+- `.github/workflows/deploy-pages.yml` — Automated free GitHub Pages deployment
+- `src/config/models.ts` — Verified small WebLLM model IDs
+- `src/config/languages.ts` — Strict English / Urdu / Roman Urdu detection and prompts
+- `src/services/webllm.ts` — Local WebLLM engine (`CreateMLCEngine`), streaming, caching, and interrupt handling
+- `src/services/webgpu.ts` — WebGPU compatibility checker and troubleshooting guidance
+- `src/services/storage.ts` — Local chat history and settings persistence (`localStorage`)
+- `src/components/` — Mobile-first chat UI, Markdown renderer, model drawer, sidebar, and PWA install prompt
+
+> **Note:** On `npm run build`, `vite-plugin-pwa` automatically generates `dist/manifest.webmanifest` and `dist/sw.js` (plus Workbox runtime) with relative paths ready for GitHub Pages and Cloudflare Pages. No Gemini API, OpenAI API, or cloud backend is called anywhere in `src/`.
+
+## Supported Local Models
+
+All model IDs are verified against the installed `@mlc-ai/web-llm` package (`prebuiltAppConfig.model_list`):
+
+| Model Name | WebLLM Model ID | Approx. VRAM | Notes |
+| :--- | :--- | :--- | :--- |
+| **Qwen 2.5 · 0.5B** *(default)* | `Qwen2.5-0.5B-Instruct-q4f16_1-MLC` | ~945 MB | Best small balance for English, Urdu & Roman Urdu |
+| **SmolLM2 · 360M** | `SmolLM2-360M-Instruct-q4f16_1-MLC` | ~376 MB | Fastest download for lower-memory Android phones |
+| **Gemma 3 · 1B** | `gemma3-1b-it-q4f16_1-MLC` | ~711 MB | Compact multilingual 1B model |
+| **Llama 3.2 · 1B** | `Llama-3.2-1B-Instruct-q4f16_1-MLC` | ~879 MB | Crisp English & Roman Urdu |
+| **Qwen 2.5 · 1.5B** | `Qwen2.5-1.5B-Instruct-q4f16_1-MLC` | ~1,630 MB | Higher quality reasoning & coding |
+
+## Browser Requirements (WebGPU)
+
+- **Android:** Google Chrome 121+ or Microsoft Edge (Android 12+ recommended)
+- **Desktop:** Chrome 113+, Edge 113+, or Brave with Hardware Acceleration enabled
+- **iOS:** iOS 18+ Safari (enable WebGPU under Safari Settings → Advanced → Feature Flags if needed)
+
+## Installing Asher AI Bot on Android
+
+1. Open your deployed HTTPS URL (GitHub Pages or Cloudflare Pages) in **Chrome for Android**.
+2. Tap **Install App** inside the app (or Chrome's menu → **Install app / Add to Home screen**).
+3. Launch Asher AI Bot directly from your home screen in standalone mode.
+
+## Privacy
+
+- All conversations stay strictly in your browser's `localStorage`.
+- All AI inference runs on your device GPU via WebGPU and `@mlc-ai/web-llm`.
+- No paid APIs, no tracking, no backend server, and no login required.

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Asher AI Bot</title>
+    <script>
+      // Single-page app fallback for GitHub Pages: return cleanly to the app root.
+      (function () {
+        var segments = window.location.pathname.split('/').filter(Boolean);
+        var repoBase = window.location.hostname.endsWith('.github.io') && segments.length > 0
+          ? '/' + segments[0] + '/'
+          : '/';
+        window.location.replace(repoBase);
+      })();
+    </script>
+  </head>
+  <body style="background:#0B0D10;color:#F3F4F6;font-family:system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0;">
+    <p>Redirecting to Asher AI Bot…</p>
+  </body>
+</html>
