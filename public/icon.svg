@@ -1,20 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#11161C" />
-      <stop offset="100%" stop-color="#090B0E" />
+      <stop offset="0%" stop-color="#0d1430" />
+      <stop offset="100%" stop-color="#040712" />
     </linearGradient>
-    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#34D399" />
-      <stop offset="100%" stop-color="#0D9488" />
+    <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.38" />
+      <stop offset="55%" stop-color="#8b5cf6" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="neon" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee" />
+      <stop offset="52%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#8b5cf6" />
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)" />
-  <rect x="20" y="20" width="472" height="472" rx="94" fill="none" stroke="#10A37F" stroke-opacity="0.28" stroke-width="6" />
-  <!-- Geometric A monogram -->
-  <path d="M132 362 L212 150 L248 150 L180 362 Z" fill="#F3F4F6" />
-  <path d="M212 150 L248 150 L282 260 L242 260 Z" fill="url(#accent)" />
-  <rect x="168" y="276" width="90" height="28" rx="14" fill="#F3F4F6" />
-  <!-- Clean geometric S curve -->
-  <path d="M366 196 C366 168 340 150 308 150 C276 150 256 170 256 196 C256 226 280 238 310 246 C340 254 374 268 374 308 C374 344 344 366 306 366 C272 366 248 348 244 322 L280 314 C284 328 294 334 308 334 C326 334 338 324 338 308 C338 292 326 284 298 276 C264 266 222 252 222 198 C222 154 258 118 308 118 C354 118 392 146 398 188 Z" fill="url(#accent)" />
+  <rect width="512" height="512" rx="116" fill="url(#bg)" />
+  <circle cx="256" cy="256" r="210" fill="url(#halo)" />
+  <rect x="20" y="20" width="472" height="472" rx="98" fill="none" stroke="url(#neon)" stroke-opacity="0.5" stroke-width="7" />
+  <path d="M132 362 L212 150 L248 150 L180 362 Z" fill="#F8FAFC" />
+  <path d="M212 150 L248 150 L282 260 L242 260 Z" fill="url(#neon)" />
+  <rect x="168" y="276" width="90" height="28" rx="14" fill="#F8FAFC" />
+  <path d="M366 196 C366 168 340 150 308 150 C276 150 256 170 256 196 C256 226 280 238 310 246 C340 254 374 268 374 308 C374 344 344 366 306 366 C272 366 248 348 244 322 L280 314 C284 328 294 334 308 334 C326 334 338 324 338 308 C338 292 326 284 298 276 C264 266 222 252 222 198 C222 154 258 118 308 118 C354 118 392 146 398 188 Z" fill="url(#neon)" />
 </svg>

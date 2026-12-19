@@ -1,6 +1,6 @@
 import type { MLCEngineInterface, InitProgressReport } from '@mlc-ai/web-llm';
-import type { ChatMessage, EngineProgress, LanguageMode } from '../types/chat';
-import { buildStrictSystemPrompt, detectMessageLanguage } from '../config/languages';
+import type { ChatMessage, EngineProgress, LanguageMode, ResponseLanguagePreference } from '../types/chat';
+import { analyzeMessageLanguage, buildMultilingualSystemPrompt } from '../config/languages';
 
 type WebLLMModule = typeof import('@mlc-ai/web-llm');
 
@@ -104,7 +104,10 @@ export async function loadLocalModel(
 export interface StreamOptions {
   messages: ChatMessage[];
   language: LanguageMode;
+  responseLanguage?: ResponseLanguagePreference;
   temperature: number;
+  customInstructions?: string;
+  model: import('../types/chat').ModelOption;
   onToken: (fullText: string) => void;
   shouldAbort: () => boolean;
 }
@@ -112,23 +115,38 @@ export interface StreamOptions {
 export async function streamLocalReply(options: StreamOptions): Promise<{
   text: string;
   stopped: boolean;
+  metrics: import('../types/chat').GenerationMetrics;
 }> {
   if (!engineInstance) {
-    throw new Error('Model is not loaded yet. Please load a model first.');
+    throw new Error('No local AI model is loaded yet. Please load a mode first.');
   }
 
-  const { messages, language, temperature, onToken, shouldAbort } = options;
+  const {
+    messages,
+    language,
+    responseLanguage = 'auto',
+    temperature,
+    customInstructions,
+    model,
+    onToken,
+    shouldAbort,
+  } = options;
+  const cfg = model.inference;
 
-  // Detect the exact language of the user's latest message so the reply
-  // always mirrors it (Urdu -> Urdu, Roman Urdu -> Roman Urdu, English -> English).
+  // Analyze the user's latest message for exact language, script, informal
+  // Roman Urdu, mixed-language code-switching, and explicit mid-chat switches.
   const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user');
-  const replyLanguage = lastUserMessage
-    ? detectMessageLanguage(lastUserMessage.content, language)
-    : language;
-  const systemPrompt = buildStrictSystemPrompt(replyLanguage);
+  const analysis = lastUserMessage
+    ? analyzeMessageLanguage(lastUserMessage.content, language)
+    : analyzeMessageLanguage('', language);
+  const baseSystemPrompt = buildMultilingualSystemPrompt(analysis, responseLanguage);
+  const extra = customInstructions?.trim();
+  const systemPrompt = extra
+    ? `${baseSystemPrompt}\nAdditional user preference: ${extra.slice(0, 600)}`
+    : baseSystemPrompt;
 
-  // Keep recent context compact so mobile devices stay fast and within VRAM limits
-  const recentMessages = messages.slice(-16).map((m) => ({
+  // Use each mode's real context window slice to lower prefill overhead on fast modes
+  const recentMessages = messages.slice(-cfg.contextMessages).map((m) => ({
     role: m.role as 'user' | 'assistant',
     content: m.content,
   }));
@@ -138,15 +156,28 @@ export async function streamLocalReply(options: StreamOptions): Promise<{
     ...recentMessages,
   ];
 
+  // Clamp tuned temperature within safe bounds
+  const effectiveTemperature = Math.max(
+    0.05,
+    Math.min(1.5, Number((temperature * cfg.temperatureScale).toFixed(2)))
+  );
+
   let fullText = '';
   let stopped = false;
+  let completionTokens = 0;
+  let emittedChunks = 0;
+  const startTime = performance.now();
+  let firstTokenMs: number | undefined;
 
   try {
     const chunks = await engineInstance.chat.completions.create({
       messages: apiMessages,
-      temperature,
-      max_tokens: 768,
+      temperature: effectiveTemperature,
+      top_p: cfg.topP,
+      max_tokens: cfg.maxTokens,
+      frequency_penalty: cfg.frequencyPenalty,
       stream: true,
+      stream_options: { include_usage: true },
     });
 
     for await (const chunk of chunks) {
@@ -160,8 +191,16 @@ export async function streamLocalReply(options: StreamOptions): Promise<{
         break;
       }
 
+      if (chunk.usage?.completion_tokens) {
+        completionTokens = chunk.usage.completion_tokens;
+      }
+
       const delta = chunk.choices[0]?.delta?.content ?? '';
       if (delta) {
+        if (firstTokenMs === undefined) {
+          firstTokenMs = Math.round(performance.now() - startTime);
+        }
+        emittedChunks += 1;
         fullText += delta;
         onToken(fullText);
       }
@@ -174,7 +213,30 @@ export async function streamLocalReply(options: StreamOptions): Promise<{
     }
   }
 
-  return { text: fullText, stopped };
+  const durationMs = Math.max(1, Math.round(performance.now() - startTime));
+  const finalTokens = completionTokens > 0 ? completionTokens : emittedChunks;
+  const decodeSeconds =
+    firstTokenMs !== undefined && durationMs > firstTokenMs
+      ? (durationMs - firstTokenMs) / 1000
+      : durationMs / 1000;
+  const tokensPerSecond =
+    finalTokens > 1 && decodeSeconds > 0
+      ? Number((finalTokens / decodeSeconds).toFixed(1))
+      : undefined;
+
+  return {
+    text: fullText,
+    stopped,
+    metrics: {
+      modelId: model.id,
+      modeId: model.modeId,
+      durationMs,
+      firstTokenMs,
+      tokensGenerated: finalTokens > 0 ? finalTokens : undefined,
+      tokensPerSecond,
+      measuredAt: Date.now(),
+    },
+  };
 }
 
 export async function stopLocalGeneration(): Promise<void> {
@@ -191,19 +253,20 @@ export function formatWebLLMError(err: unknown): string {
   const lower = raw.toLowerCase();
 
   if (lower.includes('shader-f16') || lower.includes('f16')) {
-    return 'Your GPU does not support shader-f16 required by this model variant. Try updating Chrome or using a newer device with WebGPU f16 support.';
+    return 'Your GPU does not support shader-f16 required by this mode. Try Normal (Llama 3.2 · 1B) or Fast (Gemma 3 · 1B) mode instead.';
   }
   if (lower.includes('out of memory') || lower.includes('oom') || lower.includes('allocation')) {
-    return 'Not enough GPU memory available. Close other tabs/apps and switch to the smaller SmolLM2 · 360M model.';
+    return 'Not enough GPU memory or RAM available. Close other tabs/apps and switch to Ultra (SmolLM2 · 360M) or Ultra Fast (SmolLM2 · 135M).';
   }
   if (lower.includes('network') || lower.includes('fetch') || lower.includes('failed to fetch')) {
-    return 'Model download interrupted. Check your internet connection for the first-time download—once cached, it works offline.';
+    return 'Model download interrupted. The first download requires an internet connection—once fully cached in browser storage, it works offline.';
   }
   if (lower.includes('storage') || lower.includes('quota')) {
-    return 'Not enough browser storage space to cache this model. Free up space or pick SmolLM2 · 360M (~230 MB).';
+    return 'Not enough browser storage space to save this model. Delete unused cached models in the Download Center or free device storage.';
   }
   if (lower.includes('webgpu') || lower.includes('adapter') || lower.includes('device')) {
     return 'WebGPU device error. Reload the page, ensure Hardware Acceleration is enabled, and retry.';
   }
   return raw;
 }
+

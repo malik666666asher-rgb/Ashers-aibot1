@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Logo } from './Logo';
+import { AIOrb } from './AIOrb';
 
 export const SplashScreen: React.FC = () => {
   const [phase, setPhase] = useState<'visible' | 'fading' | 'gone'>('visible');
@@ -14,8 +14,8 @@ export const SplashScreen: React.FC = () => {
       return;
     }
 
-    const fadeTimer = window.setTimeout(() => setPhase('fading'), 380);
-    const doneTimer = window.setTimeout(() => setPhase('gone'), 680);
+    const fadeTimer = window.setTimeout(() => setPhase('fading'), 420);
+    const doneTimer = window.setTimeout(() => setPhase('gone'), 740);
 
     return () => {
       window.clearTimeout(fadeTimer);
@@ -28,28 +28,32 @@ export const SplashScreen: React.FC = () => {
   return (
     <div
       aria-hidden="true"
-      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[#0B0D10] transition-opacity duration-300 ease-out pointer-events-none ${
+      style={{ background: 'linear-gradient(145deg, #050814 0%, #090d22 55%, #050814 100%)' }}
+      className={`fixed inset-0 z-[100] flex flex-col items-center justify-center transition-opacity duration-300 ease-out pointer-events-none ${
         phase === 'fading' ? 'opacity-0' : 'opacity-100'
       }`}
     >
-      <div className="flex flex-col items-center gap-4">
-        <Logo size={68} className="shadow-2xl rounded-2xl" />
+      <div className="flex flex-col items-center gap-6">
+        <AIOrb size="lg" state="generating" />
         <div className="text-center">
           <div
-            className="text-xl font-bold tracking-tight text-white"
+            className="text-2xl font-bold tracking-tight gradient-text"
             style={{ fontFamily: 'var(--font-display)' }}
           >
             Asher AI Bot
           </div>
-          <p className="mt-1 text-xs text-zinc-400">
-            Private local AI · English · اردو · Roman Urdu
+          <p className="mt-1.5 text-xs text-slate-400">
+            On-Device Neural Assistant · English · اردو · Roman Urdu
           </p>
         </div>
-        <div className="mt-2 h-1 w-28 overflow-hidden rounded-full bg-white/[0.08]">
+        <div className="h-1.5 w-36 overflow-hidden rounded-full bg-white/[0.08] shimmer-bar">
           <div
-            className={`h-full w-full bg-[#10A37F] origin-left transition-transform duration-500 ease-out ${
-              phase === 'fading' ? 'scale-x-100' : 'scale-x-[0.35]'
+            className={`h-full w-full origin-left transition-transform duration-500 ease-out ${
+              phase === 'fading' ? 'scale-x-100' : 'scale-x-[0.4]'
             }`}
+            style={{
+              background: 'linear-gradient(90deg, var(--theme-accent), var(--theme-secondary))',
+            }}
           />
         </div>
       </div>

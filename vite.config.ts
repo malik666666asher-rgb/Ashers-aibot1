@@ -28,8 +28,8 @@ export default defineConfig(() => {
           short_name: 'Asher AI',
           description:
             'Private, local-first AI chat powered by WebLLM and WebGPU in your browser. Supports English, Urdu, and Roman Urdu.',
-          theme_color: '#0B0D10',
-          background_color: '#0B0D10',
+          theme_color: '#050814',
+          background_color: '#050814',
           display: 'standalone',
           orientation: 'portrait',
           start_url: './',
@@ -61,6 +61,7 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallback: 'index.html',
+          navigateFallbackDenylist: [/^\/api\//],
           cleanupOutdatedCaches: true,
           runtimeCaching: [
             {

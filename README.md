@@ -2,9 +2,11 @@
 
 **Asher AI Bot** is a private, mobile-first Progressive Web App (PWA) AI chatbot that runs **100% locally in your browser** using **@mlc-ai/web-llm** and **WebGPU**.
 
-- Zero API keys, zero paid APIs, zero cloud servers, zero logins, zero credits.
-- Automatically replies in the **exact same language** the user writes: **English**, **Urdu (`اردو`)** with automatic RTL rendering, or **Roman Urdu**.
-- Saves chat history locally in `localStorage`.
+- **Zero AI API keys, zero paid APIs, zero cloud AI servers, zero credits.**
+- **Premium Authentication Screen:** Enter instantly with **Continue as Guest** (no registration or personal data required), or enable optional **Continue with Google** using Google Identity Services (client-side profile display only; no tokens or passwords stored).
+- **Universal Multilingual Intelligence:** Automatically understands and mirrors English, Urdu (`اردو`, RTL), informal Roman Urdu, Hindi, Hinglish, **mixed-language code-switching**, and other languages supported by the chosen local model — with manual response-language override and mid-chat switching.
+- **Created by Asher abbas.**
+- Saves chat history locally in `localStorage` and workspace data (notes, bookmarks, prompt templates, calculator history) in IndexedDB.
 - Caches downloaded AI models inside the browser for offline chatting after the first load.
 - Ready for **GitHub Pages**, **Cloudflare Pages**, and installable on Android, iOS, and desktop.
 
@@ -70,17 +72,16 @@ Included Cloudflare Pages files:
 
 > **Note:** On `npm run build`, `vite-plugin-pwa` automatically generates `dist/manifest.webmanifest` and `dist/sw.js` (plus Workbox runtime) with relative paths ready for GitHub Pages and Cloudflare Pages. No Gemini API, OpenAI API, or cloud backend is called anywhere in `src/`.
 
-## Supported Local Models
+## Four-Mode Local AI System
 
-All model IDs are verified against the installed `@mlc-ai/web-llm` package (`prebuiltAppConfig.model_list`):
+All model IDs are verified against the installed `@mlc-ai/web-llm` package (`prebuiltAppConfig.model_list`). Only the mode you choose is downloaded, and large downloads (~500 MB+) ask for confirmation first. Each mode applies real WebLLM inference settings (`max_tokens`, context history slice, `top_p`, temperature scaling, and `frequency_penalty`).
 
-| Model Name | WebLLM Model ID | Approx. VRAM | Notes |
-| :--- | :--- | :--- | :--- |
-| **Qwen 2.5 · 0.5B** *(default)* | `Qwen2.5-0.5B-Instruct-q4f16_1-MLC` | ~945 MB | Best small balance for English, Urdu & Roman Urdu |
-| **SmolLM2 · 360M** | `SmolLM2-360M-Instruct-q4f16_1-MLC` | ~376 MB | Fastest download for lower-memory Android phones |
-| **Gemma 3 · 1B** | `gemma3-1b-it-q4f16_1-MLC` | ~711 MB | Compact multilingual 1B model |
-| **Llama 3.2 · 1B** | `Llama-3.2-1B-Instruct-q4f16_1-MLC` | ~879 MB | Crisp English & Roman Urdu |
-| **Qwen 2.5 · 1.5B** | `Qwen2.5-1.5B-Instruct-q4f16_1-MLC` | ~1,630 MB | Higher quality reasoning & coding |
+| Mode | Model | WebLLM Model ID | Approx. Download / VRAM | Tuning & Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **Normal** | Llama 3.2 · 1B (`q4f16`) | `Llama-3.2-1B-Instruct-q4f16_1-MLC` | ~650 MB / ~879 MB | Balanced speed & quality (`768 tok · 16 msg context`) |
+| **Fast** | Gemma 3 · 1B (`q4f16`) | `gemma3-1b-it-q4f16_1-MLC` | ~560 MB / ~711 MB | Faster generation, lower overhead (`512 tok · 10 msg context`) |
+| **Ultra** | SmolLM2 · 360M (`q4f16`) | `SmolLM2-360M-Instruct-q4f16_1-MLC` | ~230 MB / ~376 MB | Max practical speed, requires `shader-f16` (`384 tok · 8 msg context`) |
+| **Ultra Fast** | SmolLM2 · 135M (`fp16`) | `SmolLM2-135M-Instruct-q0f16-MLC` | ~270 MB / ~360 MB | Smallest verified model, lowest latency, requires `shader-f16` (`256 tok · 6 msg context`) |
 
 ## Browser Requirements (WebGPU)
 
@@ -94,8 +95,27 @@ All model IDs are verified against the installed `@mlc-ai/web-llm` package (`pre
 2. Tap **Install App** inside the app (or Chrome's menu → **Install app / Add to Home screen**).
 3. Launch Asher AI Bot directly from your home screen in standalone mode.
 
+## Optional Setup: Google Sign-In (Google Identity Services)
+
+Guest Mode works **immediately with zero setup**. To enable the real **Continue with Google** button:
+
+1. Open [Google Cloud Console → Credentials](https://console.cloud.google.com/apis/credentials).
+2. Create an **OAuth 2.0 Client ID** with application type **Web application**.
+3. Under **Authorized JavaScript origins**, add your exact origin(s):
+   - Local development: `http://localhost:3000`
+   - GitHub Pages: `https://<your-username>.github.io`
+   - Cloudflare Pages: `https://asher-aibot.pages.dev`
+4. Copy the generated Client ID (ends with `.apps.googleusercontent.com` — **never** use a client secret in frontend code).
+5. Configure it in **one** of these places:
+   - Local `.env` file: `VITE_GOOGLE_CLIENT_ID=<your-client-id>`
+   - GitHub Actions: Repository **Settings → Secrets and variables → Actions** → add `VITE_GOOGLE_CLIENT_ID`
+   - Direct static edit: replace `GOOGLE_CLIENT_ID_PLACEHOLDER` in `src/config/auth.ts`
+
+> **Privacy note:** Google Sign-In runs purely client-side and requests only basic profile display information (name and picture). Raw Google tokens and passwords are **never** stored in `localStorage`, and chat history stays strictly on this device (no cross-device cloud sync without a backend).
+
 ## Privacy
 
-- All conversations stay strictly in your browser's `localStorage`.
+- All conversations stay strictly in your browser's `localStorage` and IndexedDB.
 - All AI inference runs on your device GPU via WebGPU and `@mlc-ai/web-llm`.
-- No paid APIs, no tracking, no backend server, and no login required.
+- No paid AI APIs, no tracking, no backend server, and Guest Mode requires no login.
+- Created by **Asher abbas**.

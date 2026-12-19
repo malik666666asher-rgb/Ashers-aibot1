@@ -40,8 +40,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         onClick={handleClick}
         className={
           compact
-            ? 'min-h-[40px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-lg bg-[#10A37F]/15 text-[#34D399] hover:bg-[#10A37F]/25 text-xs font-semibold transition-colors whitespace-nowrap shrink-0'
-            : 'w-full min-h-[44px] px-4 py-2.5 flex items-center justify-center gap-2 rounded-xl bg-[#10A37F] hover:bg-[#14B88F] text-[#051410] text-sm font-semibold transition-colors whitespace-nowrap'
+            ? 'min-h-[40px] px-3 py-1.5 inline-flex items-center gap-1.5 rounded-xl bg-[rgba(var(--theme-primary-rgb),0.16)] border border-[rgba(var(--theme-accent-rgb),0.32)] text-cyan-200 hover:bg-[rgba(var(--theme-primary-rgb),0.26)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0'
+            : 'w-full min-h-[44px] px-4 py-2.5 flex items-center justify-center gap-2 rounded-2xl btn-neon text-sm font-semibold whitespace-nowrap'
         }
       >
         {isIOS ? (
