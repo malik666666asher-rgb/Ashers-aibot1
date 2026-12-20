@@ -1,6 +1,7 @@
 import { BACKGROUND_SCENES } from '../config/backgrounds';
 import { RESPONSE_LANGUAGE_OPTIONS } from '../config/languages';
 import { isSupportedModelId } from '../config/models';
+import { VALID_PERFORMANCE_PROFILES } from '../services/deviceProfile';
 import type {
   AnimationMode,
   AppSettings,
@@ -10,6 +11,7 @@ import type {
   FontSizeMode,
   GlassIntensity,
   LanguageMode,
+  PerformanceProfileId,
   PersonalityPresetId,
   ResponseLanguagePreference,
   StorageEstimateInfo,
@@ -53,6 +55,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   backgroundIntervalSec: 10,
   backgroundPaused: false,
   batterySaver: false,
+  performanceProfile: 'auto-pilot',
   personalityId: 'balanced',
   customSystemInstructions: '',
 };
@@ -225,6 +228,13 @@ export function loadSettings(): AppSettings {
           : DEFAULT_SETTINGS.backgroundIntervalSec,
       backgroundPaused: Boolean(parsed.backgroundPaused),
       batterySaver: Boolean(parsed.batterySaver),
+      performanceProfile:
+        parsed.performanceProfile &&
+        VALID_PERFORMANCE_PROFILES.includes(parsed.performanceProfile as PerformanceProfileId)
+          ? (parsed.performanceProfile as PerformanceProfileId)
+          : parsed.batterySaver
+            ? 'eco-saver'
+            : DEFAULT_SETTINGS.performanceProfile,
       personalityId:
         parsed.personalityId && VALID_PERSONALITIES.includes(parsed.personalityId)
           ? parsed.personalityId

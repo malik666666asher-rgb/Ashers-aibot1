@@ -1,6 +1,18 @@
 import type { MLCEngineInterface, InitProgressReport } from '@mlc-ai/web-llm';
-import type { ChatMessage, EngineProgress, LanguageMode, ResponseLanguagePreference } from '../types/chat';
-import { analyzeMessageLanguage, buildMultilingualSystemPrompt } from '../config/languages';
+import type {
+  ChatMessage,
+  EngineProgress,
+  LanguageMode,
+  ResponseLanguagePreference,
+  SearchStatus,
+} from '../types/chat';
+import {
+  buildReasoningPlan,
+  buildReasoningSystemPrompt,
+  evaluateAnswerQuality,
+  type ReasoningPlan,
+} from './reasoning';
+import type { WebSearchResult } from './webSearch';
 
 type WebLLMModule = typeof import('@mlc-ai/web-llm');
 
@@ -17,7 +29,12 @@ async function getWebLLM(): Promise<WebLLMModule> {
 }
 
 export function getLoadedModelId(): string | null {
-  return loadedModelId;
+  return engineInstance && loadedModelId ? loadedModelId : null;
+}
+
+export function getEngineState(): { isLoaded: boolean; modelId: string | null } {
+  const ready = Boolean(engineInstance && loadedModelId);
+  return { isLoaded: ready, modelId: ready ? loadedModelId : null };
 }
 
 export async function isModelCached(modelId: string): Promise<boolean> {
@@ -108,74 +125,45 @@ export interface StreamOptions {
   temperature: number;
   customInstructions?: string;
   model: import('../types/chat').ModelOption;
+  reasoningPlan?: ReasoningPlan;
+  webResult?: WebSearchResult;
+  lowEndDevice?: boolean;
   onToken: (fullText: string) => void;
   shouldAbort: () => boolean;
 }
 
-export async function streamLocalReply(options: StreamOptions): Promise<{
+async function runSingleStreamPass(
+  engine: MLCEngineInterface,
+  apiMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+  params: {
+    temperature: number;
+    topP: number;
+    maxTokens: number;
+    frequencyPenalty: number;
+  },
+  onToken: (fullText: string) => void,
+  shouldAbort: () => boolean
+): Promise<{
   text: string;
   stopped: boolean;
-  metrics: import('../types/chat').GenerationMetrics;
+  completionTokens: number;
+  emittedChunks: number;
+  firstTokenMs?: number;
 }> {
-  if (!engineInstance) {
-    throw new Error('No local AI model is loaded yet. Please load a mode first.');
-  }
-
-  const {
-    messages,
-    language,
-    responseLanguage = 'auto',
-    temperature,
-    customInstructions,
-    model,
-    onToken,
-    shouldAbort,
-  } = options;
-  const cfg = model.inference;
-
-  // Analyze the user's latest message for exact language, script, informal
-  // Roman Urdu, mixed-language code-switching, and explicit mid-chat switches.
-  const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user');
-  const analysis = lastUserMessage
-    ? analyzeMessageLanguage(lastUserMessage.content, language)
-    : analyzeMessageLanguage('', language);
-  const baseSystemPrompt = buildMultilingualSystemPrompt(analysis, responseLanguage);
-  const extra = customInstructions?.trim();
-  const systemPrompt = extra
-    ? `${baseSystemPrompt}\nAdditional user preference: ${extra.slice(0, 600)}`
-    : baseSystemPrompt;
-
-  // Use each mode's real context window slice to lower prefill overhead on fast modes
-  const recentMessages = messages.slice(-cfg.contextMessages).map((m) => ({
-    role: m.role as 'user' | 'assistant',
-    content: m.content,
-  }));
-
-  const apiMessages = [
-    { role: 'system' as const, content: systemPrompt },
-    ...recentMessages,
-  ];
-
-  // Clamp tuned temperature within safe bounds
-  const effectiveTemperature = Math.max(
-    0.05,
-    Math.min(1.5, Number((temperature * cfg.temperatureScale).toFixed(2)))
-  );
-
   let fullText = '';
   let stopped = false;
   let completionTokens = 0;
   let emittedChunks = 0;
-  const startTime = performance.now();
+  const passStart = performance.now();
   let firstTokenMs: number | undefined;
 
   try {
-    const chunks = await engineInstance.chat.completions.create({
+    const chunks = await engine.chat.completions.create({
       messages: apiMessages,
-      temperature: effectiveTemperature,
-      top_p: cfg.topP,
-      max_tokens: cfg.maxTokens,
-      frequency_penalty: cfg.frequencyPenalty,
+      temperature: params.temperature,
+      top_p: params.topP,
+      max_tokens: params.maxTokens,
+      frequency_penalty: params.frequencyPenalty,
       stream: true,
       stream_options: { include_usage: true },
     });
@@ -184,7 +172,7 @@ export async function streamLocalReply(options: StreamOptions): Promise<{
       if (shouldAbort()) {
         stopped = true;
         try {
-          await engineInstance.interruptGenerate();
+          await engine.interruptGenerate();
         } catch {
           // Ignore interrupt error when already finished
         }
@@ -198,7 +186,7 @@ export async function streamLocalReply(options: StreamOptions): Promise<{
       const delta = chunk.choices[0]?.delta?.content ?? '';
       if (delta) {
         if (firstTokenMs === undefined) {
-          firstTokenMs = Math.round(performance.now() - startTime);
+          firstTokenMs = Math.round(performance.now() - passStart);
         }
         emittedChunks += 1;
         fullText += delta;
@@ -213,26 +201,162 @@ export async function streamLocalReply(options: StreamOptions): Promise<{
     }
   }
 
+  return { text: fullText, stopped, completionTokens, emittedChunks, firstTokenMs };
+}
+
+export async function streamLocalReply(options: StreamOptions): Promise<{
+  text: string;
+  stopped: boolean;
+  metrics: import('../types/chat').GenerationMetrics;
+  retried: boolean;
+  qualityScore: number;
+}> {
+  if (!engineInstance || !loadedModelId) {
+    throw new Error('No local AI model is loaded yet. Please load a compatible mode first.');
+  }
+
+  const {
+    messages,
+    language,
+    responseLanguage = 'auto',
+    temperature,
+    customInstructions,
+    model,
+    reasoningPlan,
+    webResult,
+    lowEndDevice = false,
+    onToken,
+    shouldAbort,
+  } = options;
+  const cfg = model.inference;
+
+  // Steps 1–5: use provided plan or build one on demand
+  const plan = reasoningPlan ?? buildReasoningPlan(messages, language);
+  const searchStatus: SearchStatus = webResult?.status ?? 'none';
+
+  const systemPrompt = buildReasoningSystemPrompt(
+    plan,
+    responseLanguage,
+    customInstructions,
+    webResult
+  );
+
+  // Dynamically adapt context & output budget for low-RAM / low-end phones
+  const rawContextLimit = Math.min(
+    24,
+    cfg.contextMessages + plan.strategy.contextMessagesBonus
+  );
+  const contextLimit = lowEndDevice ? Math.min(6, rawContextLimit) : rawContextLimit;
+  const recentMessages = messages.slice(-contextLimit).map((m) => ({
+    role: m.role as 'user' | 'assistant',
+    content: lowEndDevice ? m.content.slice(0, 700) : m.content,
+  }));
+
+  const apiMessages = [
+    { role: 'system' as const, content: systemPrompt },
+    ...recentMessages,
+  ];
+
+  // Tune temperature & token budget safely according to task strategy & hardware tier
+  const effectiveTemperature = Math.max(
+    0.05,
+    Math.min(
+      1.3,
+      Number((temperature * cfg.temperatureScale * plan.strategy.temperatureMultiplier).toFixed(2))
+    )
+  );
+  const baseMaxTokens = Math.max(
+    128,
+    Math.round(cfg.maxTokens * plan.strategy.maxTokensScale)
+  );
+  const effectiveMaxTokens = lowEndDevice ? Math.min(320, baseMaxTokens) : baseMaxTokens;
+
+  const startTime = performance.now();
+
+  // Step 6: Generate initial answer with the selected local WebLLM model
+  const firstPass = await runSingleStreamPass(
+    engineInstance,
+    apiMessages,
+    {
+      temperature: effectiveTemperature,
+      topP: cfg.topP,
+      maxTokens: effectiveMaxTokens,
+      frequencyPenalty: cfg.frequencyPenalty,
+    },
+    onToken,
+    shouldAbort
+  );
+
+  let finalText = firstPass.text;
+  let stopped = firstPass.stopped;
+  let totalTokens = firstPass.completionTokens || firstPass.emittedChunks;
+  let firstTokenMs = firstPass.firstTokenMs;
+  let retried = false;
+
+  // Step 7: Evaluate whether the generated answer actually addresses the question
+  let quality = evaluateAnswerQuality(finalText, plan, searchStatus);
+
+  // Step 8: Regenerate/correct once when quality check fails and user didn't abort
+  if (!stopped && !shouldAbort() && !quality.ok && quality.correctionHint) {
+    retried = true;
+    const retryMessages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
+      ...apiMessages,
+      ...(firstPass.text.trim()
+        ? [{ role: 'assistant' as const, content: firstPass.text.slice(0, 600) }]
+        : []),
+      { role: 'user' as const, content: quality.correctionHint },
+    ];
+
+    const retryPass = await runSingleStreamPass(
+      engineInstance,
+      retryMessages,
+      {
+        temperature: Math.max(0.05, Number((effectiveTemperature * 0.7).toFixed(2))),
+        topP: Math.min(cfg.topP, 0.85),
+        maxTokens: effectiveMaxTokens,
+        frequencyPenalty: Math.min(0.3, cfg.frequencyPenalty + 0.08),
+      },
+      onToken,
+      shouldAbort
+    );
+
+    stopped = retryPass.stopped;
+    totalTokens += retryPass.completionTokens || retryPass.emittedChunks;
+    if (firstTokenMs === undefined) {
+      firstTokenMs = retryPass.firstTokenMs;
+    }
+
+    const retryQuality = evaluateAnswerQuality(retryPass.text, plan, searchStatus);
+    if (retryPass.text.trim() && retryQuality.score >= quality.score) {
+      finalText = retryPass.text;
+      quality = retryQuality;
+    } else if (finalText.trim()) {
+      // Keep the better-scoring first answer cleanly
+      onToken(finalText);
+    }
+  }
+
   const durationMs = Math.max(1, Math.round(performance.now() - startTime));
-  const finalTokens = completionTokens > 0 ? completionTokens : emittedChunks;
   const decodeSeconds =
     firstTokenMs !== undefined && durationMs > firstTokenMs
       ? (durationMs - firstTokenMs) / 1000
       : durationMs / 1000;
   const tokensPerSecond =
-    finalTokens > 1 && decodeSeconds > 0
-      ? Number((finalTokens / decodeSeconds).toFixed(1))
+    totalTokens > 1 && decodeSeconds > 0
+      ? Number((totalTokens / decodeSeconds).toFixed(1))
       : undefined;
 
   return {
-    text: fullText,
+    text: finalText,
     stopped,
+    retried,
+    qualityScore: quality.score,
     metrics: {
       modelId: model.id,
       modeId: model.modeId,
       durationMs,
       firstTokenMs,
-      tokensGenerated: finalTokens > 0 ? finalTokens : undefined,
+      tokensGenerated: totalTokens > 0 ? totalTokens : undefined,
       tokensPerSecond,
       measuredAt: Date.now(),
     },

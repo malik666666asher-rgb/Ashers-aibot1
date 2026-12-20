@@ -6,6 +6,9 @@ interface FuturisticBackgroundProps {
   scene: BackgroundScene;
   animationMode: AnimationMode;
   batterySaver?: boolean;
+  particleScale?: number;
+  maxDpr?: number;
+  targetFps?: number;
 }
 
 interface SeedNode {
@@ -23,21 +26,27 @@ interface SeedNode {
 function renderSceneCanvas(
   canvas: HTMLCanvasElement,
   scene: BackgroundScene,
-  effectiveMode: AnimationMode
+  effectiveMode: AnimationMode,
+  particleScale = 1,
+  maxDpr = 1.75,
+  targetFps = 60
 ): () => void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return () => undefined;
 
   const isMobile = window.innerWidth < 768;
-  const density = effectiveMode === 'off' ? 0.55 : effectiveMode === 'reduced' ? 0.65 : isMobile ? 0.72 : 1;
+  const baseDensity = effectiveMode === 'off' ? 0.55 : effectiveMode === 'reduced' ? 0.65 : isMobile ? 0.72 : 1;
+  const density = Math.max(0.28, Math.min(1, baseDensity * particleScale));
+  const cappedDpr = Math.max(1, Math.min(maxDpr, isMobile ? Math.min(maxDpr, 1.25) : maxDpr));
   let width = window.innerWidth;
   let height = window.innerHeight;
-  let dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.25 : 1.75);
+  let dpr = Math.min(window.devicePixelRatio || 1, cappedDpr);
 
   const resize = () => {
     width = window.innerWidth;
     height = window.innerHeight;
-    dpr = Math.min(window.devicePixelRatio || 1, width < 768 ? 1.25 : 1.75);
+    const cap = Math.max(1, Math.min(maxDpr, width < 768 ? Math.min(maxDpr, 1.25) : maxDpr));
+    dpr = Math.min(window.devicePixelRatio || 1, cap);
     canvas.width = Math.floor(width * dpr);
     canvas.height = Math.floor(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -81,7 +90,9 @@ function renderSceneCanvas(
 
   let rafId = 0;
   let t = 0;
+  let lastDraw = 0;
   let visible = !document.hidden;
+  const minFrameMs = targetFps > 0 && targetFps < 55 ? 1000 / targetFps : 0;
   const speedScale = effectiveMode === 'reduced' ? 0.38 : 1;
 
   const drawBackdrop = () => {
@@ -186,9 +197,14 @@ function renderSceneCanvas(
     }
   };
 
-  const drawFrame = () => {
+  const drawFrame = (now = 0) => {
     rafId = 0;
     if (!visible) return;
+    if (effectiveMode !== 'off' && minFrameMs > 0 && lastDraw > 0 && now - lastDraw < minFrameMs) {
+      rafId = requestAnimationFrame(drawFrame);
+      return;
+    }
+    lastDraw = now;
 
     t += 0.012 * speedScale;
     ctx.clearRect(0, 0, width, height);
@@ -558,10 +574,13 @@ function renderSceneCanvas(
   };
 }
 
-export const FuturisticBackground: React.FC<FuturisticBackgroundProps> = ({
+export const FuturisticBackground: React.FC<FuturisticBackgroundProps> = React.memo(({
   scene,
   animationMode,
   batterySaver = false,
+  particleScale = 1,
+  maxDpr = 1.75,
+  targetFps = 60,
 }) => {
   const [layers, setLayers] = useState<{
     front: BackgroundScene;
@@ -612,13 +631,13 @@ export const FuturisticBackground: React.FC<FuturisticBackgroundProps> = ({
 
   useEffect(() => {
     if (!frontCanvasRef.current) return;
-    return renderSceneCanvas(frontCanvasRef.current, layers.front, effectiveMode);
-  }, [layers.front, effectiveMode]);
+    return renderSceneCanvas(frontCanvasRef.current, layers.front, effectiveMode, particleScale, maxDpr, targetFps);
+  }, [layers.front, effectiveMode, particleScale, maxDpr, targetFps]);
 
   useEffect(() => {
     if (!layers.back || !backCanvasRef.current) return;
-    return renderSceneCanvas(backCanvasRef.current, layers.back, effectiveMode);
-  }, [layers.back, effectiveMode]);
+    return renderSceneCanvas(backCanvasRef.current, layers.back, effectiveMode, particleScale, maxDpr, targetFps);
+  }, [layers.back, effectiveMode, particleScale, maxDpr, targetFps]);
 
   return (
     <div
@@ -650,4 +669,4 @@ export const FuturisticBackground: React.FC<FuturisticBackgroundProps> = ({
       />
     </div>
   );
-};
+});

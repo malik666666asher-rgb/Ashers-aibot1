@@ -50,6 +50,11 @@ import { LANGUAGE_LIST, RESPONSE_LANGUAGE_OPTIONS } from '../config/languages';
 import { PERSONALITY_PRESETS } from '../config/prompts';
 import { THEME_LIST } from '../config/themes';
 import type { AuthSession } from '../services/auth';
+import {
+  PERFORMANCE_PROFILES,
+  type DetectedDeviceCapabilities,
+  type ResolvedPerformanceConfig,
+} from '../services/deviceProfile';
 import { isIndexedDBSupported } from '../services/idb';
 import { formatBytes } from '../services/storage';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -86,6 +91,9 @@ interface SettingsModalProps {
   authSession: AuthSession | null;
   onSwitchAccount: () => void;
   onSignOut: () => void;
+  deviceCaps: DetectedDeviceCapabilities;
+  perfConfig: ResolvedPerformanceConfig;
+  onReplayIntro: () => void;
 }
 
 const TABS: { id: SettingsTab; label: string; icon: React.FC<{ className?: string }> }[] = [
@@ -143,6 +151,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   authSession,
   onSwitchAccount,
   onSignOut,
+  deviceCaps,
+  perfConfig,
+  onReplayIntro,
 }) => {
   const [confirmDeleteModel, setConfirmDeleteModel] = useState<ModelOption | null>(null);
   const [battery, setBattery] = useState<BatteryInfo | null>(null);
@@ -752,34 +763,75 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </section>
 
-              {/* Battery-saving toggle */}
-              <section className="glass-card rounded-2xl p-4 flex items-center justify-between gap-3">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <BatteryCharging className="w-4 h-4 text-emerald-300 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="text-xs font-semibold text-white">Battery-Saving Mode</div>
-                    <p className="text-[11px] text-slate-400 mt-0.5">
-                      Pauses background canvas loops &amp; lowers blur so local WebLLM runs cooler.
-                    </p>
+              {/* 5 Performance Profiles (independent of AI models) */}
+              <section className="glass-card rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <BatteryCharging className="w-4 h-4 text-[var(--theme-accent)] shrink-0 mt-0.5" />
+                    <div>
+                      <div className="text-xs font-bold text-white">Performance Mode</div>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Controls visuals, animations &amp; resource usage. Works without downloading any AI model and never changes your models.
+                      </p>
+                    </div>
                   </div>
+                  <span className="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-[rgba(var(--theme-primary-rgb),0.18)] border border-[rgba(var(--theme-accent-rgb),0.35)] text-cyan-100 whitespace-nowrap">
+                    {perfConfig.effectiveLabel}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {PERFORMANCE_PROFILES.map((profile) => {
+                    const active = settings.performanceProfile === profile.id;
+                    return (
+                      <button
+                        key={profile.id}
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({
+                            performanceProfile: profile.id,
+                            batterySaver: profile.id === 'eco-saver',
+                          })
+                        }
+                        className={`p-3 rounded-xl border text-left transition-all ${
+                          active
+                            ? 'bg-[rgba(var(--theme-primary-rgb),0.18)] border-[rgba(var(--theme-accent-rgb),0.55)]'
+                            : 'bg-white/[0.03] border-white/[0.08] hover:border-white/[0.18]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-white tracking-wide">
+                            {profile.name}
+                          </span>
+                          {active && <Check className="w-3.5 h-3.5 text-[var(--theme-accent)] shrink-0" />}
+                        </div>
+                        <p className="text-[10.5px] text-slate-400 leading-relaxed mt-1">
+                          {profile.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Replay 10-second Cinematic Intro */}
+              <section className="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-white">Cinematic Intro (10s)</div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Replay the futuristic ASHER AI BOT opening showcase anytime.
+                  </p>
                 </div>
                 <button
                   type="button"
-                  role="switch"
-                  aria-checked={settings.batterySaver}
-                  onClick={() =>
-                    onUpdateSettings({
-                      batterySaver: !settings.batterySaver,
-                      glassIntensity: !settings.batterySaver ? 'saver' : 'frosted',
-                    })
-                  }
-                  className={`min-h-[36px] px-3 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 ${
-                    settings.batterySaver
-                      ? 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200'
-                      : 'bg-white/[0.06] border-white/[0.12] text-slate-300'
-                  }`}
+                  onClick={() => {
+                    onClose();
+                    onReplayIntro();
+                  }}
+                  className="min-h-[38px] px-3.5 inline-flex items-center gap-1.5 rounded-xl bg-[rgba(var(--theme-primary-rgb),0.18)] hover:bg-[rgba(var(--theme-primary-rgb),0.3)] border border-[rgba(var(--theme-accent-rgb),0.4)] text-xs font-semibold text-cyan-50 whitespace-nowrap"
                 >
-                  {settings.batterySaver ? 'On' : 'Off'}
+                  <Play className="w-3.5 h-3.5" />
+                  <span>Replay Intro</span>
                 </button>
               </section>
 
@@ -1102,28 +1154,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="glass-card rounded-2xl p-4 space-y-1.5">
                   <div className="text-[11px] text-slate-400">Hardware &amp; Power</div>
                   <div className="text-sm font-bold text-white tabular-nums">
-                    {cpuCores ? `${cpuCores} CPU threads` : 'CPU info hidden'}
-                    {navMemory ? ` · ~${navMemory} GB RAM` : ''}
+                    {cpuCores ? `${cpuCores} CPU threads` : 'CPU not exposed'}
+                    {navMemory ? ` · ~${navMemory} GB RAM` : ' · RAM not exposed'}
                   </div>
                   <div className="text-[11px] text-slate-400 tabular-nums">
-                    {battery ? `Battery: ${battery.level}%${battery.charging ? ' (Charging)' : ''}` : 'Battery API unsupported here'}
+                    {battery ? `Battery: ${battery.level}%${battery.charging ? ' (Charging)' : ''}` : 'Battery API unsupported'}
                     {' · '}
-                    {settings.batterySaver ? 'Battery Saver ON' : 'Normal Power'}
+                    {perfConfig.effectiveLabel}
                   </div>
                 </div>
               </div>
 
-              <div className="glass-card rounded-2xl p-4 space-y-1.5 text-xs text-slate-300">
-                <div className="flex items-center gap-2 font-semibold text-white">
-                  <Cpu className="w-4 h-4 text-[var(--theme-accent)]" />
-                  <span>Capabilities</span>
+              <div className="glass-card rounded-2xl p-4 space-y-2 text-xs text-slate-300">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold text-white">
+                    <Cpu className="w-4 h-4 text-[var(--theme-accent)]" />
+                    <span>Smart Device Adaptation</span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-cyan-200">
+                    {deviceCaps.tierLabel}
+                  </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 pt-1 text-[11px]">
                   <div>shader-f16: <span className="text-white font-mono">{webgpu?.hasShaderF16 ? 'Yes' : 'No'}</span></div>
                   <div>Max buffer: <span className="text-white font-mono tabular-nums">{webgpu?.maxBufferSizeMB ? `${webgpu.maxBufferSizeMB} MB` : '—'}</span></div>
+                  <div>Screen: <span className="text-white font-mono tabular-nums">{deviceCaps.screenWidth}×{deviceCaps.screenHeight} @{deviceCaps.pixelRatio.toFixed(1)}×</span></div>
+                  <div>Sampled FPS: <span className="text-white font-mono tabular-nums">{deviceCaps.measuredFps ? `${deviceCaps.measuredFps} FPS` : 'Not sampled'}</span></div>
                   <div>IndexedDB: <span className="text-white font-mono">{isIndexedDBSupported() ? 'Supported' : 'Fallback'}</span></div>
-                  <div>Network: <span className={isOnline ? 'text-emerald-300' : 'text-amber-300'}>{isOnline ? 'Online' : 'Offline'}</span></div>
+                  <div>Network: <span className={isOnline ? 'text-emerald-300' : 'text-amber-300'}>{isOnline ? `Online${deviceCaps.effectiveConnection ? ` (${deviceCaps.effectiveConnection})` : ''}` : 'Offline'}</span></div>
                 </div>
+                <p className="text-[10.5px] text-slate-400 leading-relaxed pt-0.5">
+                  Signals: {deviceCaps.reasons.join(' · ')}. Only browser-exposed specs are reported.
+                </p>
               </div>
 
               <div className="glass-card rounded-2xl p-4 space-y-3">

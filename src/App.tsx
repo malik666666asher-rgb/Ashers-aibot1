@@ -89,13 +89,28 @@ import {
 import { checkWebGPUCompatibility } from './services/webgpu';
 import {
   getCachedModelsMap,
+  getEngineState,
   getLoadedModelId,
   loadLocalModel,
   removeModelFromCache,
   stopLocalGeneration,
   streamLocalReply,
 } from './services/webllm';
+import {
+  buildHonestImageOnlyReply,
+  buildReasoningPlan,
+  buildVerifiedMathReply,
+  isModelCompatible,
+  selectBestCompatibleModel,
+  suggestFallbackModel,
+} from './services/reasoning';
+import {
+  searchPublicWeb,
+  tryBuildInstantUtilityReply,
+  type WebSearchResult,
+} from './services/webSearch';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import { useVoiceInput } from './hooks/useVoiceInput';
 import { useSpeechSynthesis } from './hooks/useSpeechSynthesis';
 import { FuturisticBackground } from './components/FuturisticBackground';
@@ -111,8 +126,27 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { SplashScreen } from './components/SplashScreen';
 import { AKCompanion } from './components/AKCompanion';
 import { AuthScreen } from './components/AuthScreen';
+import {
+  detectDeviceCapabilities,
+  resolvePerformanceConfig,
+  sampleLiveFps,
+} from './services/deviceProfile';
+import {
+  InstallFirstPrompt,
+  isInstallPromptDismissed,
+} from './components/InstallFirstPrompt';
+import {
+  CinematicIntro,
+  hasSeenCinematicIntro,
+} from './components/CinematicIntro';
 
 export default function App() {
+  const { isInstalled } = usePWAInstall();
+  const [showIntro, setShowIntro] = useState<boolean>(() => !hasSeenCinematicIntro());
+  const [measuredFps, setMeasuredFps] = useState<number | null>(null);
+  const [installPromptDismissed, setInstallPromptDismissed] = useState<boolean>(() =>
+    isInstallPromptDismissed()
+  );
   const [authSession, setAuthSession] = useState<AuthSession | null>(() =>
     loadSavedAuthSession()
   );
@@ -181,6 +215,14 @@ export default function App() {
   voiceChatActiveRef.current = voiceChatActive;
 
   const theme = useMemo(() => getThemePalette(settings.themeId), [settings.themeId]);
+  const deviceCaps = useMemo(
+    () => detectDeviceCapabilities(webgpu, measuredFps),
+    [webgpu, measuredFps]
+  );
+  const perfConfig = useMemo(
+    () => resolvePerformanceConfig(settings.performanceProfile, deviceCaps),
+    [settings.performanceProfile, deviceCaps]
+  );
   const activeBg = useMemo(() => getBackgroundById(settings.backgroundId), [settings.backgroundId]);
   const pack = LANGUAGE_PACKS[settings.language];
   const selectedModel = useMemo(
@@ -201,7 +243,10 @@ export default function App() {
   );
 
   const isSelectedModelLoaded = Boolean(
-    selectedModel && loadedModelId === selectedModel.id
+    selectedModel &&
+      loadedModelId === selectedModel.id &&
+      getEngineState().isLoaded &&
+      getEngineState().modelId === selectedModel.id
   );
   const cachedCount = useMemo(
     () => SUPPORTED_MODELS.filter((m) => cachedModels[m.id]).length,
@@ -351,8 +396,8 @@ export default function App() {
     if (
       settings.backgroundMode !== 'auto' ||
       settings.backgroundPaused ||
-      settings.batterySaver ||
-      settings.animationMode === 'off'
+      !perfConfig.allowBgAutoCycle ||
+      perfConfig.effectiveAnimationMode === 'off'
     ) {
       return;
     }
@@ -372,8 +417,8 @@ export default function App() {
     settings.backgroundMode,
     settings.backgroundPaused,
     settings.backgroundIntervalSec,
-    settings.batterySaver,
-    settings.animationMode,
+    perfConfig.allowBgAutoCycle,
+    perfConfig.effectiveAnimationMode,
   ]);
 
   // Track real user typing activity for AK companion
@@ -412,7 +457,22 @@ export default function App() {
     };
   }, []);
 
-  // Sync dynamic theme tokens & user preferences to <html>
+  // Sample live FPS once after startup (non-blocking, auto-cleaned on unmount)
+  useEffect(() => {
+    if (showIntro) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void sampleLiveFps(1100).then((fps) => {
+        if (active && fps !== null) setMeasuredFps(fps);
+      });
+    }, 1800);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [showIntro]);
+
+  // Sync dynamic theme tokens, device tier, and 5-profile performance settings to <html>
   useEffect(() => {
     const root = document.documentElement;
     root.style.setProperty('--theme-primary', theme.primary);
@@ -425,10 +485,31 @@ export default function App() {
     root.style.setProperty('--theme-bg-deep', theme.bgDeep);
     root.style.setProperty('--theme-user-bubble', theme.userBubbleBg);
     root.style.setProperty('--theme-user-border', theme.userBubbleBorder);
-    root.dataset.animations = settings.batterySaver ? 'off' : settings.animationMode;
-    root.dataset.glass = settings.batterySaver ? 'saver' : settings.glassIntensity;
+    const effectiveAnim =
+      settings.performanceProfile === 'balanced' || settings.performanceProfile === 'performance'
+        ? settings.animationMode === 'off'
+          ? 'off'
+          : perfConfig.effectiveAnimationMode
+        : perfConfig.effectiveAnimationMode;
+    const effectiveGlass =
+      settings.performanceProfile === 'balanced' || settings.performanceProfile === 'performance'
+        ? settings.glassIntensity
+        : perfConfig.effectiveGlass;
+    root.dataset.animations = effectiveAnim;
+    root.dataset.glass = effectiveGlass;
+    root.dataset.deviceProfile = deviceCaps.tier;
+    root.dataset.perfProfile = settings.performanceProfile;
     root.dataset.fontSize = settings.fontSize;
-  }, [theme, settings.animationMode, settings.glassIntensity, settings.fontSize, settings.batterySaver]);
+  }, [
+    theme,
+    settings.animationMode,
+    settings.glassIntensity,
+    settings.fontSize,
+    settings.performanceProfile,
+    deviceCaps.tier,
+    perfConfig.effectiveAnimationMode,
+    perfConfig.effectiveGlass,
+  ]);
 
   // Persist chats & settings locally
   useEffect(() => {
@@ -492,6 +573,26 @@ export default function App() {
     void runWebGPUCheck();
   }, [runWebGPUCheck]);
 
+  // Auto-select a compatible cached/supported model if none is selected or the
+  // saved selection requires unsupported shader-f16. Never downloads automatically.
+  useEffect(() => {
+    if (!webgpu?.supported) return;
+    const current = getModelById(settings.selectedModelId);
+    const currentIncompatible = Boolean(current && !isModelCompatible(current, webgpu));
+    if (!current || currentIncompatible) {
+      const best = selectBestCompatibleModel(
+        settings.selectedModelId,
+        loadedModelId,
+        cachedModels,
+        webgpu,
+        isOnline
+      );
+      if (best && best.id !== settings.selectedModelId) {
+        setSettings((prev) => ({ ...prev, selectedModelId: best.id }));
+      }
+    }
+  }, [webgpu, settings.selectedModelId, loadedModelId, cachedModels, isOnline]);
+
   const handleLoadModel = useCallback(
     async (modelId: string): Promise<boolean> => {
       const modelMeta = getModelById(modelId);
@@ -548,7 +649,12 @@ export default function App() {
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Failed to load the local AI mode.';
-        setEngineError(msg);
+        const fallback = suggestFallbackModel(modelId, cachedModels, webgpu, isOnline);
+        setEngineError(
+          fallback
+            ? `${msg} Suggested compatible mode: ${fallback.modeName} (${fallback.name}).`
+            : msg
+        );
         setEngineStatus('error');
         return false;
       } finally {
@@ -689,21 +795,73 @@ export default function App() {
     async (
       targetChatId: string,
       historyForModel: ChatMessage[],
-      assistantMsgId: string
+      assistantMsgId: string,
+      explicitAttachments?: ImageAttachment[]
     ) => {
-      const targetModelId = settings.selectedModelId;
-      const targetModel = getModelById(targetModelId);
-      if (!targetModelId || !targetModel) {
+      // Steps 1–5: analyze language, intent, conversation memory, math & strategy
+      const plan = buildReasoningPlan(
+        historyForModel,
+        settings.language,
+        Boolean(explicitAttachments && explicitAttachments.length > 0)
+      );
+
+      // Resolve target model safely, auto-picking a compatible one if needed
+      let targetModel = getModelById(settings.selectedModelId);
+      if (!targetModel || !isModelCompatible(targetModel, webgpu)) {
+        const autoModel = selectBestCompatibleModel(
+          settings.selectedModelId,
+          getLoadedModelId(),
+          cachedModels,
+          webgpu,
+          isOnline
+        );
+        if (autoModel) {
+          targetModel = autoModel;
+          setSettings((prev) => ({ ...prev, selectedModelId: autoModel.id }));
+        }
+      }
+
+      if (!targetModel) {
+        const fallbackMsg =
+          plan.intent === 'math' && plan.mathCheck
+            ? buildVerifiedMathReply(plan.mathCheck, settings.language)
+            : plan.intent === 'image_query' && plan.hasAttachments
+              ? buildHonestImageOnlyReply(settings.language)
+              : null;
+
+        if (fallbackMsg) {
+          setChats((prev) =>
+            sortChats(
+              prev.map((chat) =>
+                chat.id !== targetChatId
+                  ? chat
+                  : {
+                      ...chat,
+                      updatedAt: Date.now(),
+                      messages: chat.messages.map((m) =>
+                        m.id === assistantMsgId ? { ...m, content: fallbackMsg, error: undefined } : m
+                      ),
+                    }
+              )
+            )
+          );
+          return;
+        }
+
         setEngineError(
-          'Please select a local WebLLM mode (Normal, Fast, Ultra, or Ultra Fast) first — zero API keys needed.'
+          'Please select a compatible local WebLLM mode (Normal, Fast, Ultra, or Ultra Fast) first — zero API keys needed.'
         );
         openSettings('models');
         return;
       }
 
-      if (loadedModelId !== targetModelId) {
+      const targetModelId = targetModel.id;
+      const liveEngine = getEngineState();
+
+      if (!liveEngine.isLoaded || liveEngine.modelId !== targetModelId) {
         const ok = await handleLoadModel(targetModelId);
         if (!ok) {
+          const fallback = suggestFallbackModel(targetModelId, cachedModels, webgpu, isOnline);
           setChats((prev) =>
             prev.map((chat) =>
               chat.id !== targetChatId
@@ -717,7 +875,9 @@ export default function App() {
                             error:
                               !isOnline && !cachedModels[targetModelId]
                                 ? 'Offline — connect to the internet once to download this local mode, or switch to a cached mode in Models.'
-                                : 'Could not load the selected mode. Open Models to retry or switch modes.',
+                                : fallback
+                                  ? `Could not load ${targetModel?.modeName ?? 'this'} mode. Try ${fallback.modeName} (${fallback.name}) in Models.`
+                                  : 'Could not load the selected mode. Open Models to retry or switch modes.',
                           }
                         : m
                     ),
@@ -732,12 +892,27 @@ export default function App() {
       setEngineStatus('generating');
       setStreamingMessageId(assistantMsgId);
 
+      // Optional zero-API-key live public web lookup (Wikipedia CORS API)
+      let webResult: WebSearchResult | undefined;
+      if (plan.shouldSearchWeb) {
+        webResult = await searchPublicWeb(plan.rawInput, {
+          isOnline,
+          timeoutMs: 6000,
+        });
+      }
+
       const customInstructions = getPersonalityInstruction(
         settings.personalityId,
         settings.customSystemInstructions
       );
 
+      const isLowEndRuntime =
+        deviceCaps.tier === 'low-end' ||
+        settings.performanceProfile === 'lite' ||
+        settings.performanceProfile === 'eco-saver';
+
       try {
+        // Steps 6–8: generate, verify quality against the question, retry once if needed
         const { text, stopped, metrics } = await streamLocalReply({
           messages: historyForModel,
           language: settings.language,
@@ -745,6 +920,9 @@ export default function App() {
           temperature: settings.temperature,
           customInstructions,
           model: targetModel,
+          reasoningPlan: plan,
+          webResult,
+          lowEndDevice: isLowEndRuntime,
           shouldAbort: () => abortRef.current,
           onToken: (fullText) => {
             setChats((prev) =>
@@ -768,6 +946,13 @@ export default function App() {
           return next;
         });
 
+        // Step 9: display final verified answer + actual sources used (if any)
+        const verifiedSources =
+          webResult?.status === 'searched' && webResult.sources.length > 0
+            ? webResult.sources
+            : undefined;
+        const searchStatus = webResult?.status ?? 'none';
+
         setChats((prev) =>
           sortChats(
             prev.map((chat) =>
@@ -784,6 +969,8 @@ export default function App() {
                             stopped,
                             error: undefined,
                             metrics,
+                            sources: verifiedSources,
+                            searchStatus,
                           }
                         : m
                     ),
@@ -821,7 +1008,6 @@ export default function App() {
       cachedModels,
       handleLoadModel,
       isOnline,
-      loadedModelId,
       openSettings,
       settings.autoSpeakReplies,
       settings.customSystemInstructions,
@@ -830,7 +1016,10 @@ export default function App() {
       settings.responseLanguage,
       settings.selectedModelId,
       settings.temperature,
+      settings.performanceProfile,
+      deviceCaps.tier,
       tts,
+      webgpu,
     ]
   );
 
@@ -905,18 +1094,273 @@ export default function App() {
         return;
       }
 
+      // Exact math & image-preview honesty work even before a model is downloaded
+      const prePlan = buildReasoningPlan(
+        [
+          {
+            id: 'pre-user',
+            role: 'user',
+            content: trimmed,
+            createdAt: Date.now(),
+            attachments: imgs.length > 0 ? imgs : undefined,
+          },
+        ],
+        settings.language,
+        imgs.length > 0
+      );
+
+      if (prePlan.intent === 'math' && prePlan.mathCheck && (!webgpu?.supported || !getEngineState().isLoaded)) {
+        const mathReply = buildVerifiedMathReply(prePlan.mathCheck, settings.language);
+        if (mathReply) {
+          if (voice.isListening) voice.stopListening();
+          tts.stop();
+          setEngineError(null);
+          setIsUserTyping(false);
+          setInput('');
+          setAttachments([]);
+
+          let mathChatId = activeChatId;
+          if (!mathChatId || !chats.some((c) => c.id === mathChatId)) {
+            const fresh = createNewChat(settings.language);
+            fresh.title = deriveChatTitle(trimmed);
+            mathChatId = fresh.id;
+            setChats((prev) => sortChats([fresh, ...prev]));
+            setActiveChatId(fresh.id);
+          }
+
+          const userMsg: ChatMessage = {
+            id: createId('msg'),
+            role: 'user',
+            content: trimmed,
+            createdAt: Date.now(),
+            language: settings.language,
+          };
+          const botMsg: ChatMessage = {
+            id: createId('msg'),
+            role: 'assistant',
+            content: mathReply,
+            createdAt: Date.now(),
+            language: settings.language,
+          };
+
+          setChats((prev) =>
+            sortChats(
+              prev.map((chat) =>
+                chat.id !== mathChatId
+                  ? chat
+                  : {
+                      ...chat,
+                      title: chat.messages.length === 0 ? deriveChatTitle(trimmed) : chat.title,
+                      updatedAt: Date.now(),
+                      messages: [...chat.messages, userMsg, botMsg],
+                    }
+              )
+            )
+          );
+          if ((settings.autoSpeakReplies || voiceChatActiveRef.current) && tts.supported) {
+            tts.speak(botMsg.id, mathReply, settings.language);
+          }
+          return;
+        }
+      }
+
+      const liveEngineNow = getEngineState();
+      const hasLoadedLocalModel = Boolean(liveEngineNow.isLoaded && liveEngineNow.modelId);
+      const hasAnyCachedModel = SUPPORTED_MODELS.some((m) => Boolean(cachedModels[m.id]));
+
+      // Instant built-in replies (greetings, thanks, bye, date/time) work online &
+      // offline on ANY phone — even with zero models downloaded or no WebGPU!
+      if (trimmed && !hasLoadedLocalModel) {
+        const instantReply = tryBuildInstantUtilityReply(trimmed, settings.language);
+        if (instantReply) {
+          if (voice.isListening) voice.stopListening();
+          tts.stop();
+          setEngineError(null);
+          setIsUserTyping(false);
+          setInput('');
+          setAttachments([]);
+
+          let instantChatId = activeChatId;
+          if (!instantChatId || !chats.some((c) => c.id === instantChatId)) {
+            const fresh = createNewChat(settings.language);
+            fresh.title = deriveChatTitle(trimmed);
+            instantChatId = fresh.id;
+            setChats((prev) => sortChats([fresh, ...prev]));
+            setActiveChatId(fresh.id);
+          }
+
+          const userMsg: ChatMessage = {
+            id: createId('msg'),
+            role: 'user',
+            content: trimmed,
+            createdAt: Date.now(),
+            language: settings.language,
+          };
+          const botMsg: ChatMessage = {
+            id: createId('msg'),
+            role: 'assistant',
+            content: instantReply,
+            createdAt: Date.now(),
+            language: settings.language,
+          };
+
+          setChats((prev) =>
+            sortChats(
+              prev.map((chat) =>
+                chat.id !== instantChatId
+                  ? chat
+                  : {
+                      ...chat,
+                      title: chat.messages.length === 0 ? deriveChatTitle(trimmed) : chat.title,
+                      updatedAt: Date.now(),
+                      messages: [...chat.messages, userMsg, botMsg],
+                    }
+              )
+            )
+          );
+          if ((settings.autoSpeakReplies || voiceChatActiveRef.current) && tts.supported) {
+            tts.speak(botMsg.id, instantReply, settings.language);
+          }
+          return;
+        }
+      }
+
+      // Free Instant Internet Mode: when ONLINE and no local WebLLM model is loaded
+      // yet (or WebGPU isn't supported on a low-end phone), answer directly from
+      // live free public web sources (Open-Meteo Weather, Free Dictionary,
+      // Wikipedia EN/UR summaries, DuckDuckGo) with ZERO API keys or downloads!
+      const selectedMeta = getModelById(settings.selectedModelId);
+      const selectedIsCached = Boolean(selectedMeta && cachedModels[selectedMeta.id]);
+      const shouldUseFreeInternet =
+        Boolean(trimmed) &&
+        isOnline &&
+        !hasLoadedLocalModel &&
+        (!webgpu?.supported || !selectedIsCached);
+
+      if (shouldUseFreeInternet) {
+        if (voice.isListening) voice.stopListening();
+        tts.stop();
+        setEngineError(null);
+        setIsUserTyping(false);
+        setInput('');
+        setAttachments([]);
+
+        let webChatId = activeChatId;
+        if (!webChatId || !chats.some((c) => c.id === webChatId)) {
+          const fresh = createNewChat(settings.language);
+          fresh.title = deriveChatTitle(trimmed);
+          webChatId = fresh.id;
+          setChats((prev) => sortChats([fresh, ...prev]));
+          setActiveChatId(fresh.id);
+        }
+
+        const userMsg: ChatMessage = {
+          id: createId('msg'),
+          role: 'user',
+          content: trimmed,
+          createdAt: Date.now(),
+          language: settings.language,
+          attachments: imgs.length > 0 ? imgs : undefined,
+        };
+        const assistantMsgId = createId('msg');
+        const placeholder: ChatMessage = {
+          id: assistantMsgId,
+          role: 'assistant',
+          content: '',
+          createdAt: Date.now(),
+          language: settings.language,
+        };
+
+        setChats((prev) =>
+          sortChats(
+            prev.map((chat) =>
+              chat.id !== webChatId
+                ? chat
+                : {
+                    ...chat,
+                    title: chat.messages.length === 0 ? deriveChatTitle(trimmed) : chat.title,
+                    updatedAt: Date.now(),
+                    messages: [...chat.messages, userMsg, placeholder],
+                  }
+            )
+          )
+        );
+        setStreamingMessageId(assistantMsgId);
+
+        try {
+          const result = await searchPublicWeb(trimmed, {
+            isOnline: true,
+            timeoutMs: 7000,
+          });
+
+          const canOfferOfflineMode = Boolean(webgpu?.supported);
+          const finalText =
+            result.ok && result.directAnswer
+              ? result.directAnswer
+              : result.ok && result.sources[0]
+                ? `**${result.sources[0].title}**\n\n${result.sources[0].snippet}`
+                : canOfferOfflineMode
+                  ? `I couldn’t find a direct match in free public internet sources (Wikipedia, Open-Meteo, Dictionary, DuckDuckGo) for **"${trimmed}"**.\n\nFor open-ended writing, coding, and private chat anytime — even **offline** — open **Models** and download **Ultra Fast (~240 MB, lowest RAM)** or **Fast (Gemma 3 · 1B)** once.`
+                  : `I couldn’t find a direct match in free public internet sources (Wikipedia, Open-Meteo, Dictionary, DuckDuckGo) for **"${trimmed}"**. Try asking a factual topic, word definition, math calculation, or city weather (e.g., "weather in Lahore").`;
+
+          setChats((prev) =>
+            sortChats(
+              prev.map((chat) =>
+                chat.id !== webChatId
+                  ? chat
+                  : {
+                      ...chat,
+                      updatedAt: Date.now(),
+                      messages: chat.messages.map((m) =>
+                        m.id === assistantMsgId
+                          ? {
+                              ...m,
+                              content: finalText,
+                              sources: result.ok && result.sources.length > 0 ? result.sources : undefined,
+                              searchStatus: result.status,
+                            }
+                          : m
+                      ),
+                    }
+              )
+            )
+          );
+
+          if ((settings.autoSpeakReplies || voiceChatActiveRef.current) && tts.supported) {
+            tts.speak(assistantMsgId, finalText, settings.language);
+          }
+        } finally {
+          setStreamingMessageId(null);
+        }
+        return;
+      }
+
       if (!webgpu?.supported) {
         setEngineError(
-          webgpu?.message ||
-            'WebGPU is required for zero-API-key local AI replies. Your Notes, Calculator, Prompts & Bookmarks still work completely offline!'
+          'Offline mode without WebGPU only supports Calculator, Date/Time, Notes & Bookmarks. Connect to the internet to get free live web answers!'
         );
         return;
       }
 
-      const activeModel = getModelById(settings.selectedModelId);
-      if (!settings.selectedModelId || !activeModel) {
+      let activeModel = getModelById(settings.selectedModelId);
+      if (!activeModel || !isModelCompatible(activeModel, webgpu)) {
+        const auto = selectBestCompatibleModel(
+          settings.selectedModelId,
+          getLoadedModelId(),
+          cachedModels,
+          webgpu,
+          isOnline
+        );
+        if (auto) {
+          activeModel = auto;
+          setSettings((prev) => ({ ...prev, selectedModelId: auto.id }));
+        }
+      }
+      if (!activeModel) {
         setEngineError(
-          'Select one of the 4 free local WebLLM modes below (zero API keys needed) to generate AI answers.'
+          hasAnyCachedModel
+            ? 'Switch to one of your downloaded offline modes in Models.'
+            : 'Offline and no local mode downloaded yet. Connect briefly to answer online for free or download Ultra Fast (~240 MB) once.'
         );
         openSettings('models');
         return;
@@ -985,12 +1429,11 @@ export default function App() {
         content: '',
         createdAt: Date.now(),
         language: settings.language,
-        modelId: settings.selectedModelId ?? undefined,
+        modelId: activeModel.id,
       };
 
       if (!trimmed && imgs.length > 0) {
-        assistantPlaceholder.content =
-          'Your image preview is saved locally in this chat. The currently loaded WebLLM text model does not analyze image pixels yet — please include a text question.';
+        assistantPlaceholder.content = buildHonestImageOnlyReply(settings.language);
         setChats((prev) =>
           sortChats(
             prev.map((chat) => {
@@ -1025,7 +1468,7 @@ export default function App() {
         )
       );
 
-      await runAssistantGeneration(targetChatId, updatedHistory, assistantMsgId);
+      await runAssistantGeneration(targetChatId, updatedHistory, assistantMsgId, imgs);
     },
     [
       activeChatId,
@@ -1210,17 +1653,36 @@ export default function App() {
   return (
     <>
       <div className="no-print relative flex h-dvh w-full overflow-hidden text-[#F4F7FF]">
-        <SplashScreen />
+        {showIntro ? (
+          <CinematicIntro
+            lightweight={perfConfig.lightweightIntro}
+            onComplete={() => setShowIntro(false)}
+          />
+        ) : (
+          <SplashScreen />
+        )}
 
         {/* 16-world dual-canvas animated 3D glass background with 1.5s crossfade */}
         <FuturisticBackground
           scene={activeBg}
-          animationMode={settings.animationMode}
-          batterySaver={settings.batterySaver}
+          animationMode={
+            settings.performanceProfile === 'balanced' || settings.performanceProfile === 'performance'
+              ? settings.animationMode
+              : perfConfig.effectiveAnimationMode
+          }
+          batterySaver={perfConfig.batterySaverActive}
+          particleScale={perfConfig.particleScale}
+          maxDpr={perfConfig.maxDpr}
+          targetFps={perfConfig.targetFps}
         />
 
+        {/* First step on open: Home Screen Install prompt (before AuthScreen & chat) */}
+        {!showIntro && !isInstalled && !installPromptDismissed && (
+          <InstallFirstPrompt onContinue={() => setInstallPromptDismissed(true)} />
+        )}
+
         {/* Premium glassmorphism Guest + Google authentication screen */}
-        {!authSession && (
+        {!showIntro && (isInstalled || installPromptDismissed) && !authSession && (
           <AuthScreen
             isOnline={isOnline}
             onAuthenticated={handleAuthenticated}
@@ -1833,7 +2295,7 @@ export default function App() {
             onStop={handleStopGeneration}
             isGenerating={engineStatus === 'generating'}
             isDownloading={engineStatus === 'downloading'}
-            disabled={checkingWebGPU || Boolean(webgpu && !webgpu.supported)}
+            disabled={false}
             language={settings.language}
             attachments={attachments}
             onAddAttachments={(files) =>
@@ -1932,6 +2394,9 @@ export default function App() {
           authSession={authSession}
           onSwitchAccount={handleSwitchAccount}
           onSignOut={handleSignOut}
+          deviceCaps={deviceCaps}
+          perfConfig={perfConfig}
+          onReplayIntro={() => setShowIntro(true)}
         />
 
         {/* Offline Workspace Modal */}

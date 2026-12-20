@@ -4,16 +4,20 @@ import {
   Bookmark,
   Check,
   Copy,
+  ExternalLink,
+  Globe,
   Image as ImageIcon,
   RotateCcw,
   Share2,
   Square,
   Volume2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type { ChatMessage, ImageAttachment, LanguageMode } from '../types/chat';
 import { detectTextDirection, LANGUAGE_PACKS } from '../config/languages';
 import { getModelById } from '../config/models';
+import { sanitizeHttpsUrl } from '../services/webSearch';
 import { AIOrb } from './AIOrb';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
@@ -255,6 +259,40 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               </span>
             </div>
           ) : null}
+
+          {!isStreaming && message.sources && message.sources.length > 0 && (
+            <div className="mt-3 pt-2.5 border-t border-white/[0.06] space-y-1.5">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-cyan-200/90">
+                <Globe className="w-3 h-3 shrink-0" />
+                <span>Sources used (Free Live Web)</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {message.sources.map((src, idx) => {
+                  const safeUrl = sanitizeHttpsUrl(src.url);
+                  if (!safeUrl) return null;
+                  return (
+                    <a
+                      key={`${safeUrl}-${idx}`}
+                      href={safeUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/[0.11] border border-white/[0.08] text-[11px] text-cyan-100 hover:text-white transition-colors max-w-full"
+                    >
+                      <span className="truncate max-w-[180px]">{src.title}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
+                    </a>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {!isStreaming && message.searchStatus === 'offline' && (
+            <div className="mt-2.5 flex items-center gap-1.5 text-[11px] text-amber-200/85">
+              <WifiOff className="w-3 h-3 shrink-0" />
+              <span>Offline — live online lookup unavailable; answered locally.</span>
+            </div>
+          )}
 
           {!isStreaming && (message.content || message.error) && (
             <div className="mt-3 pt-2.5 border-t border-white/[0.07] flex flex-wrap items-center gap-1">

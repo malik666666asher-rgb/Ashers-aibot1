@@ -40,6 +40,15 @@ export type FontSizeMode = 'compact' | 'normal' | 'large';
 
 export type BackgroundMode = 'auto' | 'manual' | 'static';
 
+export type PerformanceProfileId =
+  | 'auto-pilot'
+  | 'eco-saver'
+  | 'lite'
+  | 'balanced'
+  | 'performance';
+
+export type DeviceProfileTier = 'low-end' | 'mid-range' | 'high-end';
+
 export type PersonalityPresetId =
   | 'balanced'
   | 'coder'
@@ -66,6 +75,31 @@ export interface GenerationMetrics {
   measuredAt: number;
 }
 
+export type SearchStatus = 'none' | 'searched' | 'offline' | 'failed';
+
+export type IntentType =
+  | 'greeting'
+  | 'creator'
+  | 'math'
+  | 'science'
+  | 'programming'
+  | 'logic'
+  | 'educational'
+  | 'creative'
+  | 'factual_lookup'
+  | 'web_research'
+  | 'follow_up'
+  | 'image_query'
+  | 'chitchat'
+  | 'general';
+
+export interface WebSource {
+  title: string;
+  snippet: string;
+  url: string;
+  source: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: MessageRole;
@@ -77,6 +111,8 @@ export interface ChatMessage {
   error?: string;
   attachments?: ImageAttachment[];
   metrics?: GenerationMetrics;
+  sources?: WebSource[];
+  searchStatus?: SearchStatus;
 }
 
 export interface ChatSession {
@@ -177,6 +213,7 @@ export interface AppSettings {
   backgroundIntervalSec: number;
   backgroundPaused: boolean;
   batterySaver: boolean;
+  performanceProfile: PerformanceProfileId;
   personalityId: PersonalityPresetId;
   customSystemInstructions: string;
 }
