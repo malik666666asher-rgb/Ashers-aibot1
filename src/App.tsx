@@ -135,14 +135,9 @@ import {
   InstallFirstPrompt,
   isInstallPromptDismissed,
 } from './components/InstallFirstPrompt';
-import {
-  CinematicIntro,
-  hasSeenCinematicIntro,
-} from './components/CinematicIntro';
 
 export default function App() {
   const { isInstalled } = usePWAInstall();
-  const [showIntro, setShowIntro] = useState<boolean>(() => !hasSeenCinematicIntro());
   const [measuredFps, setMeasuredFps] = useState<number | null>(null);
   const [installPromptDismissed, setInstallPromptDismissed] = useState<boolean>(() =>
     isInstallPromptDismissed()
@@ -206,6 +201,8 @@ export default function App() {
   const [isUserTyping, setIsUserTyping] = useState(false);
 
   const abortRef = useRef(false);
+  const isSendingRef = useRef(false);
+  const searchAbortRef = useRef<AbortController | null>(null);
   const typingTimerRef = useRef<number | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const voiceChatActiveRef = useRef(false);
@@ -459,7 +456,6 @@ export default function App() {
 
   // Sample live FPS once after startup (non-blocking, auto-cleaned on unmount)
   useEffect(() => {
-    if (showIntro) return;
     let active = true;
     const timer = window.setTimeout(() => {
       void sampleLiveFps(1100).then((fps) => {
@@ -470,7 +466,7 @@ export default function App() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [showIntro]);
+  }, []);
 
   // Sync dynamic theme tokens, device tier, and 5-profile performance settings to <html>
   useEffect(() => {
@@ -788,6 +784,10 @@ export default function App() {
 
   const handleStopGeneration = useCallback(() => {
     abortRef.current = true;
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+      searchAbortRef.current = null;
+    }
     void stopLocalGeneration();
   }, []);
 
@@ -892,13 +892,22 @@ export default function App() {
       setEngineStatus('generating');
       setStreamingMessageId(assistantMsgId);
 
-      // Optional zero-API-key live public web lookup (Wikipedia CORS API)
+      // Optional zero-API-key live public web lookup (Wikipedia / Open-Meteo / Dictionary / Wikinews)
       let webResult: WebSearchResult | undefined;
       if (plan.shouldSearchWeb) {
-        webResult = await searchPublicWeb(plan.rawInput, {
-          isOnline,
-          timeoutMs: 6000,
-        });
+        const controller = new AbortController();
+        searchAbortRef.current = controller;
+        try {
+          webResult = await searchPublicWeb(plan.rawInput, {
+            isOnline,
+            externalSignal: controller.signal,
+            timeoutMs: 6500,
+          });
+        } finally {
+          if (searchAbortRef.current === controller) {
+            searchAbortRef.current = null;
+          }
+        }
       }
 
       const customInstructions = getPersonalityInstruction(
@@ -1027,7 +1036,12 @@ export default function App() {
     async (rawText: string, explicitAttachments?: ImageAttachment[]) => {
       const imgs = explicitAttachments ?? attachments;
       const trimmed = rawText.trim();
-      if ((!trimmed && imgs.length === 0) || engineStatus === 'generating' || engineStatus === 'downloading') {
+      if (
+        (!trimmed && imgs.length === 0) ||
+        isSendingRef.current ||
+        engineStatus === 'generating' ||
+        engineStatus === 'downloading'
+      ) {
         return;
       }
 
@@ -1238,6 +1252,11 @@ export default function App() {
         (!webgpu?.supported || !selectedIsCached);
 
       if (shouldUseFreeInternet) {
+        isSendingRef.current = true;
+        abortRef.current = false;
+        const controller = new AbortController();
+        searchAbortRef.current = controller;
+
         if (voice.isListening) voice.stopListening();
         tts.stop();
         setEngineError(null);
@@ -1290,18 +1309,21 @@ export default function App() {
         try {
           const result = await searchPublicWeb(trimmed, {
             isOnline: true,
+            externalSignal: controller.signal,
             timeoutMs: 7000,
           });
 
+          const stopped = abortRef.current || controller.signal.aborted;
           const canOfferOfflineMode = Boolean(webgpu?.supported);
-          const finalText =
-            result.ok && result.directAnswer
+          const finalText = stopped
+            ? 'Stopped search before it finished.'
+            : result.directAnswer
               ? result.directAnswer
               : result.ok && result.sources[0]
                 ? `**${result.sources[0].title}**\n\n${result.sources[0].snippet}`
                 : canOfferOfflineMode
-                  ? `I couldn’t find a direct match in free public internet sources (Wikipedia, Open-Meteo, Dictionary, DuckDuckGo) for **"${trimmed}"**.\n\nFor open-ended writing, coding, and private chat anytime — even **offline** — open **Models** and download **Ultra Fast (~240 MB, lowest RAM)** or **Fast (Gemma 3 · 1B)** once.`
-                  : `I couldn’t find a direct match in free public internet sources (Wikipedia, Open-Meteo, Dictionary, DuckDuckGo) for **"${trimmed}"**. Try asking a factual topic, word definition, math calculation, or city weather (e.g., "weather in Lahore").`;
+                  ? `I couldn’t find a direct match in free public internet sources (Wikipedia, Open-Meteo, Dictionary, Wikinews, DuckDuckGo) for **"${trimmed}"**.\n\nFor open-ended writing, coding, and private chat anytime — even **offline** — open **Models** and download **Ultra Fast (~240 MB, lowest RAM)** or **Fast (Gemma 3 · 1B)** once.`
+                  : `I couldn’t find a direct match in free public internet sources (Wikipedia, Open-Meteo, Dictionary, Wikinews, DuckDuckGo) for **"${trimmed}"**. Try asking a factual topic, word definition, math calculation, or city weather (e.g., "weather in Lahore").`;
 
           setChats((prev) =>
             sortChats(
@@ -1316,8 +1338,13 @@ export default function App() {
                           ? {
                               ...m,
                               content: finalText,
-                              sources: result.ok && result.sources.length > 0 ? result.sources : undefined,
-                              searchStatus: result.status,
+                              stopped,
+                              error: undefined,
+                              sources:
+                                !stopped && result.ok && result.sources.length > 0
+                                  ? result.sources
+                                  : undefined,
+                              searchStatus: stopped ? 'none' : result.status,
                             }
                           : m
                       ),
@@ -1326,11 +1353,30 @@ export default function App() {
             )
           );
 
-          if ((settings.autoSpeakReplies || voiceChatActiveRef.current) && tts.supported) {
+          if (!stopped && (settings.autoSpeakReplies || voiceChatActiveRef.current) && tts.supported) {
             tts.speak(assistantMsgId, finalText, settings.language);
           }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Online lookup failed.';
+          setChats((prev) =>
+            prev.map((chat) =>
+              chat.id !== webChatId
+                ? chat
+                : {
+                    ...chat,
+                    messages: chat.messages.map((m) =>
+                      m.id === assistantMsgId ? { ...m, error: message } : m
+                    ),
+                  }
+            )
+          );
         } finally {
+          if (searchAbortRef.current === controller) {
+            searchAbortRef.current = null;
+          }
           setStreamingMessageId(null);
+          abortRef.current = false;
+          isSendingRef.current = false;
         }
         return;
       }
@@ -1468,7 +1514,12 @@ export default function App() {
         )
       );
 
-      await runAssistantGeneration(targetChatId, updatedHistory, assistantMsgId, imgs);
+      isSendingRef.current = true;
+      try {
+        await runAssistantGeneration(targetChatId, updatedHistory, assistantMsgId, imgs);
+      } finally {
+        isSendingRef.current = false;
+      }
     },
     [
       activeChatId,
@@ -1568,20 +1619,22 @@ export default function App() {
 
   const handleRegenerate = useCallback(
     (assistantMsgId: string) => {
-      if (!activeChat || engineStatus === 'generating' || engineStatus === 'downloading') return;
+      if (
+        !activeChat ||
+        isSendingRef.current ||
+        engineStatus === 'generating' ||
+        engineStatus === 'downloading'
+      ) {
+        return;
+      }
       const idx = activeChat.messages.findIndex((m) => m.id === assistantMsgId);
       if (idx === -1) return;
 
       const historyBefore = activeChat.messages
         .slice(0, idx)
         .filter((m) => Boolean(m.content));
-      if (!historyBefore.some((m) => m.role === 'user')) return;
-
-      if (!settings.selectedModelId) {
-        setEngineError('Please select a local mode before regenerating.');
-        openSettings('models');
-        return;
-      }
+      const lastUser = [...historyBefore].reverse().find((m) => m.role === 'user');
+      if (!lastUser) return;
 
       tts.stop();
       setChats((prev) =>
@@ -1598,15 +1651,105 @@ export default function App() {
               }
         )
       );
-      void runAssistantGeneration(activeChat.id, historyBefore, assistantMsgId);
+
+      // Retry cleanly via Free Internet Mode if no local model is loaded/cached
+      const liveEngine = getEngineState();
+      const selectedMeta = getModelById(settings.selectedModelId);
+      const selectedIsCached = Boolean(selectedMeta && cachedModels[selectedMeta.id]);
+      if (isOnline && !liveEngine.isLoaded && (!webgpu?.supported || !selectedIsCached)) {
+        const targetChatId = activeChat.id;
+        isSendingRef.current = true;
+        abortRef.current = false;
+        const controller = new AbortController();
+        searchAbortRef.current = controller;
+        setStreamingMessageId(assistantMsgId);
+        void (async () => {
+          try {
+            const result = await searchPublicWeb(lastUser.content, {
+              isOnline: true,
+              externalSignal: controller.signal,
+              timeoutMs: 7000,
+            });
+            const stopped = abortRef.current || controller.signal.aborted;
+            const finalText = stopped
+              ? 'Stopped search before it finished.'
+              : result.directAnswer
+                ? result.directAnswer
+                : result.ok && result.sources[0]
+                  ? `**${result.sources[0].title}**\n\n${result.sources[0].snippet}`
+                  : `Could not find a direct answer online for **"${lastUser.content}"**. Try rephrasing or downloading a local mode in **Models**.`;
+            setChats((prev) =>
+              prev.map((chat) =>
+                chat.id !== targetChatId
+                  ? chat
+                  : {
+                      ...chat,
+                      updatedAt: Date.now(),
+                      messages: chat.messages.map((m) =>
+                        m.id === assistantMsgId
+                          ? {
+                              ...m,
+                              content: finalText,
+                              stopped,
+                              error: undefined,
+                              sources:
+                                !stopped && result.ok && result.sources.length > 0
+                                  ? result.sources
+                                  : undefined,
+                              searchStatus: stopped ? 'none' : result.status,
+                            }
+                          : m
+                      ),
+                    }
+              )
+            );
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Retry failed.';
+            setChats((prev) =>
+              prev.map((chat) =>
+                chat.id !== targetChatId
+                  ? chat
+                  : {
+                      ...chat,
+                      messages: chat.messages.map((m) =>
+                        m.id === assistantMsgId ? { ...m, error: msg } : m
+                      ),
+                    }
+              )
+            );
+          } finally {
+            if (searchAbortRef.current === controller) {
+              searchAbortRef.current = null;
+            }
+            setStreamingMessageId(null);
+            abortRef.current = false;
+            isSendingRef.current = false;
+          }
+        })();
+        return;
+      }
+
+      if (!settings.selectedModelId) {
+        setEngineError('Please select a local mode before regenerating.');
+        openSettings('models');
+        return;
+      }
+
+      isSendingRef.current = true;
+      void runAssistantGeneration(activeChat.id, historyBefore, assistantMsgId).finally(() => {
+        isSendingRef.current = false;
+      });
     },
     [
       activeChat,
+      cachedModels,
       engineStatus,
+      isOnline,
       openSettings,
       runAssistantGeneration,
       settings.selectedModelId,
       tts,
+      webgpu?.supported,
     ]
   );
 
@@ -1653,14 +1796,7 @@ export default function App() {
   return (
     <>
       <div className="no-print relative flex h-dvh w-full overflow-hidden text-[#F4F7FF]">
-        {showIntro ? (
-          <CinematicIntro
-            lightweight={perfConfig.lightweightIntro}
-            onComplete={() => setShowIntro(false)}
-          />
-        ) : (
-          <SplashScreen />
-        )}
+        <SplashScreen />
 
         {/* 16-world dual-canvas animated 3D glass background with 1.5s crossfade */}
         <FuturisticBackground
@@ -1677,12 +1813,12 @@ export default function App() {
         />
 
         {/* First step on open: Home Screen Install prompt (before AuthScreen & chat) */}
-        {!showIntro && !isInstalled && !installPromptDismissed && (
+        {!isInstalled && !installPromptDismissed && (
           <InstallFirstPrompt onContinue={() => setInstallPromptDismissed(true)} />
         )}
 
         {/* Premium glassmorphism Guest + Google authentication screen */}
-        {!showIntro && (isInstalled || installPromptDismissed) && !authSession && (
+        {(isInstalled || installPromptDismissed) && !authSession && (
           <AuthScreen
             isOnline={isOnline}
             onAuthenticated={handleAuthenticated}
@@ -2396,7 +2532,6 @@ export default function App() {
           onSignOut={handleSignOut}
           deviceCaps={deviceCaps}
           perfConfig={perfConfig}
-          onReplayIntro={() => setShowIntro(true)}
         />
 
         {/* Offline Workspace Modal */}

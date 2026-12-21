@@ -95,21 +95,86 @@ export function stripHtmlPlainText(input: string): string {
     .trim();
 }
 
+/** Safely parse JSON from fetch responses without crashing on HTML/empty bodies. */
+async function safeJson<T>(res: Response): Promise<T | null> {
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+/* Lightweight in-memory TTL cache to eliminate duplicate network requests */
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const SEARCH_CACHE_MAX_ENTRIES = 30;
+const searchCache = new Map<string, { expiresAt: number; result: WebSearchResult }>();
+
+function getCachedSearch(key: string): WebSearchResult | null {
+  const hit = searchCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    searchCache.delete(key);
+    return null;
+  }
+  return hit.result;
+}
+
+function setCachedSearch(key: string, result: WebSearchResult): void {
+  if (!result.ok || result.status !== 'searched') return;
+  if (searchCache.size >= SEARCH_CACHE_MAX_ENTRIES) {
+    const oldestKey = searchCache.keys().next().value;
+    if (oldestKey !== undefined) searchCache.delete(oldestKey);
+  }
+  searchCache.set(key, { expiresAt: Date.now() + SEARCH_CACHE_TTL_MS, result });
+}
+
+export function clearSearchCache(): void {
+  searchCache.clear();
+}
+
 /** Trim conversational boilerplate so free public APIs return sharper matches. */
 export function cleanSearchQuery(raw: string): string {
   return raw
     .replace(
-      /^(please\s+)?(can\s+you\s+|could\s+you\s+)?(search\s+(the\s+)?(web|internet|online|google)\s+for|look\s+up|find\s+(out|info|information)\s+(online\s+)?about|tell\s+me\s+(about|the\s+latest\s+on)|what\s+is\s+(the\s+)?|what\s+are\s+(the\s+)?|who\s+(is|was)\s+(the\s+)?|when\s+(was|did)\s+|where\s+is\s+(the\s+)?|why\s+(is|does|do)\s+|how\s+(does|do|is)\s+|latest\s+news\s+(on|about)\s+|explain\s+|meaning\s+of\s+|define\s+)/i,
+      /^(please\s+)?(can\s+you\s+|could\s+you\s+|yaar\s+)?(search\s+(the\s+)?(web|internet|online|google)\s+for|look\s+up|find\s+(out|info|information)\s+(online\s+)?about|tell\s+me\s+(about|the\s+latest\s+on)|what\s+happened\s+in\s+(the\s+)?|what\s+is\s+(the\s+difference\s+between\s+|the\s+)?|what\s+are\s+(the\s+)?|who\s+(is|was)\s+(the\s+)?|when\s+(was|did)\s+|where\s+is\s+(the\s+)?|why\s+(is|does|do)\s+|how\s+(does|do|is)\s+|latest\s+news\s+(on|about)\s+|explain\s+(the\s+difference\s+between\s+|how\s+)?|compare\s+|meaning\s+of\s+|define\s+)/i,
       ''
     )
     .replace(
-      /\b(please|online|on\s+google|right\s+now|today|search\s+kar\s*do|batao|bataen|bata\s*do|kya\s+hota\s+hai|kya\s+hai|samjhao)\b/gi,
+      /\b(in\s+simple\s+words|in\s+easy\s+words|in\s+plain\s+english|for\s+beginners|in\s+detail|step\s+by\s+step|simply|easily|please|online|on\s+google|right\s+now|today|search\s+kar\s*do|batao|bataen|bata\s*do|kya\s+hota\s+hai|kya\s+hai|samjhao|ki\s+definition|ka\s+matlab)\b/gi,
       ''
     )
-    .replace(/[?!؟۔]+$/g, '')
+    .replace(/[?!؟۔.,]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 120);
+}
+
+/** Detect side-by-side comparison pairs like "HTML and CSS" or "RAM and ROM". */
+export function extractComparisonPair(raw: string): [string, string] | null {
+  const cleaned = cleanSearchQuery(raw);
+  const diffMatch = raw.match(
+    /(?:difference\s+between|compare|distinguish\s+between)\s+([a-zA-Z0-9+#.\s-]{2,32}?)\s+(?:and|vs\.?|versus|&)\s+([a-zA-Z0-9+#.\s-]{2,32})/i
+  );
+  if (diffMatch?.[1] && diffMatch?.[2]) {
+    const a = diffMatch[1].replace(/[?!.,]+$/g, '').trim();
+    const b = diffMatch[2].replace(/\b(in\s+simple\s+words|simply|please|today|online)\b/gi, '').replace(/[?!.,]+$/g, '').trim();
+    if (a && b && a.toLowerCase() !== b.toLowerCase()) return [a, b];
+  }
+
+  const pairMatch = cleaned.match(/^([a-zA-Z0-9+#-]{2,24})\s+(?:and|vs\.?|versus|&)\s+([a-zA-Z0-9+#-]{2,24})$/i);
+  if (pairMatch?.[1] && pairMatch?.[2]) {
+    const a = pairMatch[1].trim();
+    const b = pairMatch[2].trim();
+    if (a && b && a.toLowerCase() !== b.toLowerCase()) return [a, b];
+  }
+
+  return null;
+}
+
+function isLatestNewsQuery(raw: string): boolean {
+  return /\b(latest\s+(world\s+)?news|world\s+news|breaking\s+news|today'?s?\s+news|recent\s+news|current\s+events|what\s+happened\s+in\s+(the\s+)?(latest\s+)?world\s+news|aaj\s+ki\s+khabar|taaza\s+khabar)\b|(تازہ\s*خبریں|آج\s*کی\s*خبر|دنیا\s*کی\s*خبریں)/iu.test(
+    raw
+  );
 }
 
 function isUrduScriptQuery(text: string): boolean {
@@ -164,24 +229,24 @@ async function fetchOpenMeteoWeather(
   const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`;
   const geoRes = await fetch(geoUrl, { signal });
   if (!geoRes.ok) return null;
-  const geoData = (await geoRes.json()) as {
+  const geoData = await safeJson<{
     results?: Array<{ name: string; country?: string; latitude: number; longitude: number }>;
-  };
-  const place = geoData.results?.[0];
+  }>(geoRes);
+  const place = geoData?.results?.[0];
   if (!place) return null;
 
   const wxUrl = `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&timezone=auto`;
   const wxRes = await fetch(wxUrl, { signal });
   if (!wxRes.ok) return null;
-  const wxData = (await wxRes.json()) as {
+  const wxData = await safeJson<{
     current?: {
       temperature_2m?: number;
       relative_humidity_2m?: number;
       wind_speed_10m?: number;
       weather_code?: number;
     };
-  };
-  const cur = wxData.current;
+  }>(wxRes);
+  const cur = wxData?.current;
   if (!cur || typeof cur.temperature_2m !== 'number') return null;
 
   const desc = WEATHER_CODE_LABELS[cur.weather_code ?? -1] ?? 'Current conditions';
@@ -237,14 +302,16 @@ async function fetchDictionaryMeaning(
     { signal }
   );
   if (!res.ok) return null;
-  const data = (await res.json()) as Array<{
-    word?: string;
-    phonetic?: string;
-    meanings?: Array<{
-      partOfSpeech?: string;
-      definitions?: Array<{ definition?: string; example?: string }>;
-    }>;
-  }>;
+  const data = await safeJson<
+    Array<{
+      word?: string;
+      phonetic?: string;
+      meanings?: Array<{
+        partOfSpeech?: string;
+        definitions?: Array<{ definition?: string; example?: string }>;
+      }>;
+    }>
+  >(res);
   const entry = data?.[0];
   const meaning = entry?.meanings?.[0];
   const def = meaning?.definitions?.[0];
@@ -301,13 +368,13 @@ async function fetchWikipediaSummary(
   const url = `https://${host}/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/ /g, '_'))}`;
   const res = await fetch(url, { signal, headers: { Accept: 'application/json' } });
   if (!res.ok) return null;
-  const data = (await res.json()) as {
+  const data = await safeJson<{
     title?: string;
     extract?: string;
     type?: string;
     content_urls?: { desktop?: { page?: string } };
-  };
-  if (data.type === 'disambiguation' || !data.extract) return null;
+  }>(res);
+  if (!data || data.type === 'disambiguation' || !data.extract) return null;
   const safeUrl = sanitizeHttpsUrl(
     data.content_urls?.desktop?.page ||
       `https://${host}/wiki/${encodeURIComponent((data.title || title).replace(/ /g, '_'))}`
@@ -348,7 +415,7 @@ async function fetchWikipedia(
     throw new Error(`HTTP ${res.status}`);
   }
 
-  const data = (await res.json()) as WikiSearchResponse;
+  const data = await safeJson<WikiSearchResponse>(res);
   const hits = Array.isArray(data?.query?.search) ? data.query.search : [];
   const results: WebSource[] = [];
 
@@ -399,17 +466,17 @@ async function fetchDuckDuckGoInstant(
   const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
   const res = await fetch(url, { signal });
   if (!res.ok) return null;
-  const data = (await res.json()) as {
+  const data = await safeJson<{
     Heading?: string;
     AbstractText?: string;
     AbstractURL?: string;
     AbstractSource?: string;
     Answer?: string;
-  };
-  const answerText = (data.Answer || data.AbstractText || '').trim();
+  }>(res);
+  const answerText = (data?.Answer || data?.AbstractText || '').trim();
   if (!answerText) return null;
-  const safeUrl = sanitizeHttpsUrl(data.AbstractURL);
-  const heading = data.Heading?.trim();
+  const safeUrl = sanitizeHttpsUrl(data?.AbstractURL);
+  const heading = data?.Heading?.trim();
 
   return {
     ok: true,
@@ -419,13 +486,98 @@ async function fetchDuckDuckGoInstant(
     sources: safeUrl
       ? [
           {
-            title: heading || data.AbstractSource || 'DuckDuckGo Instant Answer',
+            title: heading || data?.AbstractSource || 'DuckDuckGo Instant Answer',
             snippet: answerText.slice(0, 260),
             url: safeUrl,
-            source: data.AbstractSource || 'DuckDuckGo',
+            source: data?.AbstractSource || 'DuckDuckGo',
           },
         ]
       : [],
+    retrievedAt: new Date().toISOString().slice(0, 10),
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Free Public Source 5: Wikinews Recent Published Stories (Zero API Key)     */
+/* -------------------------------------------------------------------------- */
+
+const TECH_ACRONYM_HINTS: Record<string, string> = {
+  ram: 'Random-access memory',
+  rom: 'Read-only memory',
+  cpu: 'Central processing unit',
+  gpu: 'Graphics processing unit',
+  html: 'HTML',
+  css: 'CSS',
+  ai: 'Artificial intelligence',
+  llm: 'Large language model',
+};
+
+function resolveSmartTopicTitle(term: string): string {
+  const hint = TECH_ACRONYM_HINTS[term.trim().toLowerCase()];
+  return hint || term.trim();
+}
+
+async function fetchWikinewsHeadlines(signal: AbortSignal): Promise<WebSearchResult | null> {
+  const params = new URLSearchParams({
+    action: 'query',
+    list: 'recentchanges',
+    rcnamespace: '0',
+    rctype: 'new',
+    rclimit: '6',
+    rcprop: 'title|timestamp',
+    format: 'json',
+    origin: '*',
+  });
+  const res = await fetch(`https://en.wikinews.org/w/api.php?${params.toString()}`, {
+    signal,
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) return null;
+  const data = await safeJson<{
+    query?: { recentchanges?: Array<{ title?: string; timestamp?: string }> };
+  }>(res);
+  const items = (data?.query?.recentchanges ?? [])
+    .filter((i) => typeof i.title === 'string' && !i.title.includes(':'))
+    .slice(0, 5);
+
+  if (items.length === 0) return null;
+
+  const sources: WebSource[] = [];
+  const lines: string[] = [
+    '**Recent Published Reports from Wikinews** *(free public community news)*',
+    '',
+  ];
+
+  for (const item of items) {
+    const title = item.title?.trim();
+    if (!title) continue;
+    const date = item.timestamp ? item.timestamp.slice(0, 10) : '';
+    const url = sanitizeHttpsUrl(
+      `https://en.wikinews.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`
+    );
+    if (!url) continue;
+    sources.push({
+      title,
+      snippet: date ? `Published ${date} on Wikinews.` : 'Published on Wikinews.',
+      url,
+      source: 'Wikinews',
+    });
+    lines.push(`- **${title}**${date ? ` *(${date})*` : ''}`);
+  }
+
+  if (sources.length === 0) return null;
+
+  lines.push(
+    '',
+    '*Note: Asher AI Bot uses free zero-API-key public sources (no paid breaking-news wire). For minute-by-minute live news, open the linked Wikinews reports or a major news site.*'
+  );
+
+  return {
+    ok: true,
+    status: 'searched',
+    query: 'latest world news',
+    directAnswer: lines.join('\n'),
+    sources,
     retrievedAt: new Date().toISOString().slice(0, 10),
   };
 }
@@ -464,6 +616,10 @@ export async function searchPublicWeb(
     };
   }
 
+  const cacheKey = rawQuery.trim().toLowerCase().replace(/\s+/g, ' ');
+  const cached = getCachedSearch(cacheKey);
+  if (cached) return cached;
+
   const controller = new AbortController();
   const timeoutMs = options.timeoutMs ?? 6500;
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
@@ -484,21 +640,84 @@ export async function searchPublicWeb(
   }
 
   try {
+    // 0. Latest world news (honest Wikinews public API — zero API key)
+    if (isLatestNewsQuery(rawQuery)) {
+      const news = await fetchWikinewsHeadlines(controller.signal).catch(() => null);
+      if (news?.ok) {
+        setCachedSearch(cacheKey, news);
+        return news;
+      }
+      return {
+        ok: false,
+        status: 'failed',
+        query: cleaned,
+        sources: [],
+        directAnswer:
+          'I cannot access a real-time breaking-news wire because Asher AI Bot uses free, zero-API-key public sources only. I tried checking **Wikinews**, but could not reach recent headlines right now. Please check a live news website directly for up-to-the-minute world news.',
+        error: 'Real-time breaking news feed unavailable from free public sources right now.',
+      };
+    }
+
     // 1. Live Weather (Open-Meteo, zero API key)
     const weatherCity = extractWeatherCity(rawQuery);
     if (weatherCity) {
       const wx = await fetchOpenMeteoWeather(weatherCity, controller.signal).catch(() => null);
-      if (wx?.ok) return wx;
+      if (wx?.ok) {
+        setCachedSearch(cacheKey, wx);
+        return wx;
+      }
     }
 
     // 2. Dictionary word definition (Free Dictionary API, zero API key)
     const dictWord = extractDictionaryWord(rawQuery);
     if (dictWord) {
       const def = await fetchDictionaryMeaning(dictWord, controller.signal).catch(() => null);
-      if (def?.ok) return def;
+      if (def?.ok) {
+        setCachedSearch(cacheKey, def);
+        return def;
+      }
     }
 
-    // 3. Wikipedia (EN / UR REST summary + search API, zero API key)
+    // 3. Parallel side-by-side comparison lookup (e.g., "HTML and CSS", "RAM and ROM")
+    const pair = extractComparisonPair(rawQuery);
+    if (pair) {
+      const [firstRaw, secondRaw] = pair;
+      const firstQuery = resolveSmartTopicTitle(firstRaw);
+      const secondQuery = resolveSmartTopicTitle(secondRaw);
+      const emptyWiki: { sources: WebSource[]; directAnswer?: string } = { sources: [] };
+      const [firstRes, secondRes] = await Promise.all([
+        fetchWikipedia('en', firstQuery, controller.signal).catch(() => emptyWiki),
+        fetchWikipedia('en', secondQuery, controller.signal).catch(() => emptyWiki),
+      ]);
+
+      const parts: string[] = [];
+      const pairSources: WebSource[] = [];
+      const seenPair = new Set<string>();
+
+      for (const side of [firstRes, secondRes]) {
+        if (side.directAnswer) parts.push(side.directAnswer);
+        const top = side.sources[0];
+        if (top && !seenPair.has(top.url)) {
+          seenPair.add(top.url);
+          pairSources.push(top);
+        }
+      }
+
+      if (parts.length === 2) {
+        const result: WebSearchResult = {
+          ok: true,
+          status: 'searched',
+          query: `${firstRaw} and ${secondRaw}`,
+          directAnswer: parts.join('\n\n---\n\n'),
+          sources: pairSources,
+          retrievedAt: new Date().toISOString().slice(0, 10),
+        };
+        setCachedSearch(cacheKey, result);
+        return result;
+      }
+    }
+
+    // 4. Wikipedia (EN / UR REST summary + search API, zero API key)
     const preferUrdu = isUrduScriptQuery(cleaned);
     let wiki: { sources: WebSource[]; directAnswer?: string } = { sources: [] };
 
@@ -508,7 +727,9 @@ export async function searchPublicWeb(
         wiki = await fetchWikipedia('en', cleaned, controller.signal).catch(() => ({ sources: [] }));
       }
     } else {
-      wiki = await fetchWikipedia('en', cleaned, controller.signal).catch(() => ({ sources: [] }));
+      wiki = await fetchWikipedia('en', resolveSmartTopicTitle(cleaned), controller.signal).catch(
+        () => ({ sources: [] })
+      );
     }
 
     const seen = new Set<string>();
@@ -521,7 +742,7 @@ export async function searchPublicWeb(
       .slice(0, 3);
 
     if (unique.length > 0) {
-      return {
+      const result: WebSearchResult = {
         ok: true,
         status: 'searched',
         query: cleaned,
@@ -529,11 +750,16 @@ export async function searchPublicWeb(
         directAnswer: wiki.directAnswer,
         retrievedAt: new Date().toISOString().slice(0, 10),
       };
+      setCachedSearch(cacheKey, result);
+      return result;
     }
 
-    // 4. Secondary fallback: DuckDuckGo Instant Answer API
+    // 5. Secondary fallback: DuckDuckGo Instant Answer API
     const ddg = await fetchDuckDuckGoInstant(cleaned, controller.signal).catch(() => null);
-    if (ddg?.ok) return ddg;
+    if (ddg?.ok) {
+      setCachedSearch(cacheKey, ddg);
+      return ddg;
+    }
 
     return {
       ok: false,
@@ -544,14 +770,17 @@ export async function searchPublicWeb(
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
+    const cancelled = Boolean(options.externalSignal?.aborted);
     return {
       ok: false,
       status: 'failed',
       query: cleaned,
       sources: [],
-      error: isAbort
-        ? 'Online lookup timed out.'
-        : 'Could not reach free public web sources right now.',
+      error: cancelled
+        ? 'Search stopped.'
+        : isAbort
+          ? 'Online lookup timed out.'
+          : 'Could not reach free public web sources right now.',
     };
   } finally {
     globalThis.clearTimeout(timer);
@@ -631,6 +860,55 @@ export function tryBuildInstantUtilityReply(
     if (/[\u0600-\u06FF]/.test(trimmed)) return 'اللہ حافظ! اپنا خیال رکھیے گا۔';
     if (/allah|khuda/i.test(trimmed)) return 'Allah Hafiz! Apna khayal rakhiyega.';
     return 'Goodbye! Come back anytime you need help.';
+  }
+
+  // Capability question: Roman Urdu / Urdu written in English letters / multilingual support
+  if (
+    /\b(understand|speak|read|know|support)\b.*\b(roman\s+urdu|urdu\s+(written\s+)?in\s+english|hinglish|mixed[\s-]language|multiple\s+languages)\b/i.test(
+      trimmed
+    ) ||
+    /\b(roman\s+urdu|urdu\s+in\s+english\s+letters?)\b.*\b(samajh|understand|support|aati)\b/i.test(
+      trimmed
+    )
+  ) {
+    if (language === 'ur') {
+      return 'جی ہاں! میں **Roman Urdu** (انگریزی حروف میں لکھی اردو)، **اردو رسم الخط**، **English** اور مکس زبان کے جملے آسانی سے سمجھ سکتا ہوں۔ آپ کسی بھی انداز میں سوال پوچھ سکتے ہیں۔';
+    }
+    if (language === 'roman-ur') {
+      return 'Jee bilkul! Main **Roman Urdu** (English letters mein likhi Urdu), **Urdu script**, **English**, aur mixed-language sentences samajh sakta hoon. Aap jis tarah chahein sawal pooch sakte hain!';
+    }
+    return 'Yes! I can understand **Roman Urdu** (Urdu written in English letters), **Urdu script (اردو)**, **English**, and mixed-language messages (like *"Yaar mujhe explain karo how AI works."*), plus other common languages in **Settings → AI & Voice**.\n\n*Tip:* Free Internet Mode handles factual topics, definitions, weather, math, and common coaching directly; downloading a local WebLLM mode (**Models**) unlocks full offline multilingual conversation.';
+  }
+
+  // Roman Urdu / mixed-language English learning starter (avoids useless Wikipedia lookup)
+  if (
+    /\b(english\s+seekhni|english\s+seekhna|english\s+sikhni|english\s+sikhna|learn\s+english)\b/i.test(
+      trimmed
+    ) &&
+    trimmed.length <= 120
+  ) {
+    return [
+      'Zaroor! Main aapki **English seekhne** mein madad kar sakta hoon. Yeh ek simple daily plan hai:',
+      '',
+      '1. **Roz 5 naye lafz (Vocabulary):** Har roz 5 aasan words likhein aur un se 1–1 chhota sentence banayein.',
+      '2. **Daily Listening (10 min):** Aasan English videos/podcasts subtitles ke saath dekhein.',
+      '3. **Speaking Practice:** Roz apna din 3–4 simple English sentences mein bolein (*"Today I woke up at..."*).',
+      '4. **Grammar Basics:** Pehle *Present, Past, Future* simple tenses clear karein — phir lambi sentences banayein.',
+      '',
+      'Chalein abhi shuru karein! Koi ek Urdu ya Roman Urdu sentence likhein aur main usay English mein bataoon (ya **Models** se local AI download karein full interactive practice ke liye).',
+    ].join('\n');
+  }
+
+  // Genuinely ambiguous standalone prompts — politely ask for clarification
+  if (
+    /^(?:help|help\s+me|do\s+it|fix\s+it|fix|explain|tell\s+me|kuch\s+batao|madad|samjhao|\?+)$/i.test(
+      trimmed
+    )
+  ) {
+    if (language === 'roman-ur') {
+      return 'Bilkul, main madad karne ke liye tayyar hoon — lekin thoda wazeh karein: aap kis topic, sawal, ya kaam ke baare mein poochhna chahte hain?';
+    }
+    return 'I’d be happy to help! Could you share a bit more detail about what topic, question, or task you want help with?';
   }
 
   return null;

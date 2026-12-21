@@ -93,20 +93,35 @@ export async function loadLocalModel(
   };
 
   activeLoadPromise = (async () => {
-    if (engineInstance) {
-      engineInstance.setInitProgressCallback(progressCallback);
-      await engineInstance.reload(modelId);
-      loadedModelId = modelId;
-      return engineInstance;
-    }
+    const attemptLoad = async (): Promise<MLCEngineInterface> => {
+      if (engineInstance) {
+        engineInstance.setInitProgressCallback(progressCallback);
+        await engineInstance.reload(modelId);
+        loadedModelId = modelId;
+        return engineInstance;
+      }
 
-    const engine = await webllm.CreateMLCEngine(modelId, {
-      initProgressCallback: progressCallback,
-      appConfig: webllm.prebuiltAppConfig,
-    });
-    engineInstance = engine;
-    loadedModelId = modelId;
-    return engine;
+      const engine = await webllm.CreateMLCEngine(modelId, {
+        initProgressCallback: progressCallback,
+        appConfig: webllm.prebuiltAppConfig,
+      });
+      engineInstance = engine;
+      loadedModelId = modelId;
+      return engine;
+    };
+
+    try {
+      return await attemptLoad();
+    } catch (firstErr) {
+      const msg = (firstErr instanceof Error ? firstErr.message : String(firstErr ?? '')).toLowerCase();
+      const isTransientNetwork =
+        msg.includes('network') || msg.includes('failed to fetch') || msg.includes('timeout');
+      if (!isTransientNetwork) throw firstErr;
+      // One short backoff retry for transient network hiccups
+      onProgress({ progress: 0.05, text: 'Connection interrupted — retrying model load...' });
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 1200));
+      return await attemptLoad();
+    }
   })();
 
   try {
@@ -336,6 +351,12 @@ export async function streamLocalReply(options: StreamOptions): Promise<{
     }
   }
 
+  if (!stopped && !shouldAbort() && !finalText.trim()) {
+    throw new Error(
+      'The local AI model returned an empty response. Tap Retry or try switching to Fast (Gemma 3 · 1B) or Normal (Llama 3.2 · 1B).'
+    );
+  }
+
   const durationMs = Math.max(1, Math.round(performance.now() - startTime));
   const decodeSeconds =
     firstTokenMs !== undefined && durationMs > firstTokenMs
@@ -377,10 +398,10 @@ export function formatWebLLMError(err: unknown): string {
   const lower = raw.toLowerCase();
 
   if (lower.includes('shader-f16') || lower.includes('f16')) {
-    return 'Your GPU does not support shader-f16 required by this mode. Try Normal (Llama 3.2 · 1B) or Fast (Gemma 3 · 1B) mode instead.';
+    return 'Your GPU does not support shader-f16. All four default modes (Normal, Fast, Ultra, Ultra Fast) run without shader-f16—try switching modes in Models.';
   }
   if (lower.includes('out of memory') || lower.includes('oom') || lower.includes('allocation')) {
-    return 'Not enough GPU memory or RAM available. Close other tabs/apps and switch to Ultra (SmolLM2 · 360M) or Ultra Fast (SmolLM2 · 135M).';
+    return 'Not enough GPU memory or RAM available. Close other tabs/apps and switch to Ultra (LFM 2.5 · 350M) or Ultra Fast (SmolLM2 · 360M).';
   }
   if (lower.includes('network') || lower.includes('fetch') || lower.includes('failed to fetch')) {
     return 'Model download interrupted. The first download requires an internet connection—once fully cached in browser storage, it works offline.';

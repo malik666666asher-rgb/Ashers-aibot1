@@ -64,6 +64,7 @@ export interface ReasoningPlan {
   complexity: ComplexityLevel;
   taskSummary: string;
   isFollowUp: boolean;
+  isAmbiguous: boolean;
   resolvedContextHint?: string;
   shouldSearchWeb: boolean;
   mathCheck: MathCheck;
@@ -108,10 +109,10 @@ const LOGIC_RE =
   /\b(riddle|puzzle|logic|logical|deduce|deduction|syllogism|paradox|if\s+all|therefore|always\s+true|must\s+be\s+true|which\s+comes\s+next|next\s+number|pattern|sequence|brain\s*teaser|who\s+is\s+taller|who\s+is\s+older|how\s+many\s+(ways|times|hands|legs|days|minutes)|true\s+or\s+false|odd\s+one\s+out|compare\s+and\s+contrast|pros\s+and\s+cons|difference\s+between|better\s+option|trade[\s-]*off|if\s+.+\s+then\s+|assume\s+|suppose\s+)\b/i;
 
 const EDUCATIONAL_RE =
-  /\b(explain|what\s+is|what\s+are|what\s+does|how\s+does|how\s+do|how\s+to|why\s+does|why\s+do|why\s+is|why\s+are|define|definition|meaning\s+of|concept\s+of|teach\s+me|learn|tutorial|guide|step\s+by\s+step|study|exam|notes\s+on|summary\s+of|overview\s+of|kya\s+hota\s+hai|kya\s+hoti\s+hai|kya\s+matlab|samjhao|samjha\s*do|batao|bataen|tariqa|tarika)\b/i;
+  /\b(explain|what\s+is|what\s+are|what\s+does|how\s+does|how\s+do|how\s+to|why\s+does|why\s+do|why\s+is|why\s+are|define|definition|meaning\s+of|concept\s+of|teach\s+me|learn|seekhna|seekhni|sikhna|sikhni|help\s+karo|madad\s+karo|tutorial|guide|step\s+by\s+step|study|exam|notes\s+on|summary\s+of|overview\s+of|kya\s+hota\s+hai|kya\s+hoti\s+hai|kya\s+matlab|samjhao|samjha\s*do|batao|bataen|tariqa|tarika)\b/i;
 
 const EDUCATIONAL_URDU_RE =
-  /(وضاحت|سمجھائیں|سمجھا\s*دو|کیا\s*ہوتا\s*ہے|کیا\s*ہوتی\s*ہے|کیا\s*مطلب|تعریف|کیسے\s*کام\s*کرتا|کیوں\s*ہوتا|سبق|مثال|طریقہ|بتائیں)/u;
+  /(وضاحت|سمجھائیں|سمجھا\s*دو|کیا\s*ہوتا\s*ہے|کیا\s*ہوتی\s*ہے|کیا\s*مطلب|تعریف|کیسے\s*کام\s*کرتا|کیوں\s*ہوتا|سبق|مثال|طریقہ|بتائیں|سیکھنا|سیکھنی)/u;
 
 const CREATIVE_RE =
   /\b(write\s+(a|me\s+a|an)|compose|draft|create\s+a|poem|poetry|shayari|ghazal|nazm|story|short\s+story|essay|paragraph|speech|letter|email|caption|slogan|tagline|bio|headline|dialogue|script|joke|funny|roast|song|lyrics|rap|haiku|motivational|quote|birthday\s+wish|congratulations|likho|likh\s*do|sunao|kahani|sher)\b/i;
@@ -128,10 +129,22 @@ const FACTUAL_URDU_SCIENCE_MATH_RE =
   /(سائنس|طبیعیات|کیمیا|حیاتیات|زمین|سورج|چاند|آکسیجن|پانی|کشش\s*ثقل|ریاضی|حساب|جمع|تفریق|ضرب|تقسیم|فیصد|پروگرامنگ|کوڈ)/u;
 
 const WEB_EXPLICIT_RE =
-  /\b(search\s+(the\s+)?(web|internet|online|google)|look\s*up|web\s+search|online\s+search|latest\s+news|current\s+(price|news|weather|president|prime\s+minister|ceo|champion|version|date)|today'?s?\s+(news|weather|date|price)|breaking\s+news|aaj\s+ki\s+khabar|taaza\s+khabar|online\s+search)\b|(تازہ\s*خبریں|آج\s*کا\s*موسم|آج\s*کی\s*خبر|آن\s*لائن\s*تلاش|انٹرنیٹ\s*پر\s*تلاش)/iu;
+  /\b(search\s+(the\s+)?(web|internet|online|google)|look\s*up|web\s+search|online\s+search|latest\s+(world\s+)?news|world\s+news|what\s+happened\s+(in|today|recently)|current\s+(price|news|weather|president|prime\s+minister|ceo|champion|version|date)|today'?s?\s+(news|weather|date|price)|breaking\s+news|aaj\s+ki\s+khabar|taaza\s+khabar|online\s+search)\b|(تازہ\s*خبریں|آج\s*کا\s*موسم|آج\s*کی\s*خبر|آن\s*لائن\s*تلاش|انٹرنیٹ\s*پر\s*تلاش)/iu;
 
 const FACTUAL_LOOKUP_RE =
   /\b(capital\s+of|population\s+of|president\s+of|prime\s+minister\s+of|ceo\s+of|who\s+is|who\s+was|who\s+invented|who\s+discovered|when\s+was|when\s+did|where\s+is|founded\s+in|history\s+of|biography\s+of|born\s+in|darul\s*hukumat|rajdhani|kon\s+hai|kaun\s+hai|kahan\s+hai|kab\s+hua)\b|(دارالحکومت|وزیراعظم|صدر|آبادی|کون\s*ہے|کہاں\s*ہے|کب\s*ہوا)/iu;
+
+const AMBIGUOUS_STANDALONE_RE =
+  /^(?:help|help\s+me|do\s+it|fix\s+it|fix|explain|tell\s+me|more|this|that|it|why|how|what|huh|kuch\s+batao|batao|madad|samjhao|مدد|بتائیں|سمجھائیں|\?+|۔+|\.+)+$/iu;
+
+export function isAmbiguousPrompt(rawText: string, priorHistory: ChatMessage[] = []): boolean {
+  const trimmed = rawText.trim();
+  if (!trimmed) return false;
+  if (priorHistory.length > 0) return false;
+  if (AMBIGUOUS_STANDALONE_RE.test(trimmed)) return true;
+  if (trimmed.length <= 2 && !/[0-9]/.test(trimmed)) return true;
+  return false;
+}
 
 /* -------------------------------------------------------------------------- */
 /* Step 4 — Safe Natural-Language Math Extractor & Calculator Verification     */
@@ -202,7 +215,7 @@ export function tryExtractAndSolveMath(rawText: string): MathCheck {
   // 4) Natural-language word operators (English + Roman Urdu + Urdu)
   const normalizedWords = text
     .replace(/^(?:what\s+is|what'?s|calculate|compute|solve|evaluate|find|tell\s+me|how\s+much\s+is|kitna\s+hota\s+hai|hisab\s+karo|jawab\s+batao)\s+/i, '')
-    .replace(/\s+(?:equals?|equal\s+to|kitna\s+hai|kitne\s+hain|kya\s+hoga|batao|bataen|please|plz|\?|؟|۔)+$/gi, '')
+    .replace(/(?:\s*(?:=+\s*\??|\?|؟|۔)|\s+(?:equals?|equal\s+to|kitna\s+hai|kitne\s+hain|kya\s+hoga|batao|bataen|please|plz))+$/gi, '')
     .replace(/\bmultiplied\s+by\b|\btimes\b|\bzarb\b/gi, '*')
     .replace(/\bdivided\s+by\b|\bover\b|\btaqseem\b/gi, '/')
     .replace(/\bplus\b|\bjama\b/gi, '+')
@@ -552,10 +565,13 @@ export function buildReasoningPlan(
   );
   const complexity = assessComplexity(rawInput, intent);
   const effectiveHasAttachments = hasAttachments || Boolean(latestMsg?.attachments?.length);
+  const isAmbiguous = !effectiveHasAttachments && isAmbiguousPrompt(rawInput, priorHistory);
   const strategy = selectStrategy(intent, complexity, effectiveHasAttachments, isFollowUp);
   const resolvedContextHint = isFollowUp ? summarizeRecentContext(priorHistory) : undefined;
-  const shouldSearchWeb = needsWebSearch(rawInput, intent);
-  const taskSummary = buildTaskSummary(intent, rawInput, mathCheck, isFollowUp);
+  const shouldSearchWeb = isAmbiguous ? false : needsWebSearch(rawInput, intent);
+  const taskSummary = isAmbiguous
+    ? 'Ask one brief, polite clarifying question because the request lacks specific context'
+    : buildTaskSummary(intent, rawInput, mathCheck, isFollowUp);
 
   return {
     rawInput,
@@ -565,6 +581,7 @@ export function buildReasoningPlan(
     complexity,
     taskSummary,
     isFollowUp,
+    isAmbiguous,
     resolvedContextHint,
     shouldSearchWeb,
     mathCheck,
@@ -588,13 +605,18 @@ export function buildReasoningSystemPrompt(
   const sections: string[] = [
     langPrompt,
     [
-      'ACCURACY & HONESTY RULES:',
-      '- Understand the user’s exact question and answer THAT question directly.',
+      'ACCURACY & LANGUAGE RULES:',
+      '- Understand the exact question (including mixed-language sentences) and answer THAT question directly.',
+      '- Stay in the user’s preferred language and script; never randomly switch languages.',
       '- Never invent facts, numbers, URLs, citations, or fake search results.',
-      '- If unsure or lacking information, say so honestly instead of guessing.',
-      '- Never claim an action succeeded unless it actually did.',
+      '- Clearly separate verified facts from uncertainty or assumptions.',
+      '- If the question is genuinely unclear, ask one short clarifying question instead of guessing.',
     ].join('\n'),
-    `TASK: ${plan.taskSummary}\nSTRATEGY: ${plan.strategy.instruction}`,
+    `TASK: ${plan.taskSummary}\nSTRATEGY: ${
+      plan.isAmbiguous
+        ? 'Politely ask the user to clarify what specific topic, problem, or task they need help with in 1–2 short sentences.'
+        : plan.strategy.instruction
+    }`,
   ];
 
   if (plan.resolvedContextHint) {

@@ -93,7 +93,6 @@ interface SettingsModalProps {
   onSignOut: () => void;
   deviceCaps: DetectedDeviceCapabilities;
   perfConfig: ResolvedPerformanceConfig;
-  onReplayIntro: () => void;
 }
 
 const TABS: { id: SettingsTab; label: string; icon: React.FC<{ className?: string }> }[] = [
@@ -153,7 +152,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSignOut,
   deviceCaps,
   perfConfig,
-  onReplayIntro,
 }) => {
   const [confirmDeleteModel, setConfirmDeleteModel] = useState<ModelOption | null>(null);
   const [battery, setBattery] = useState<BatteryInfo | null>(null);
@@ -812,27 +810,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     );
                   })}
                 </div>
-              </section>
-
-              {/* Replay 10-second Cinematic Intro */}
-              <section className="glass-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-white">Cinematic Intro (10s)</div>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Replay the futuristic ASHER AI BOT opening showcase anytime.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onReplayIntro();
-                  }}
-                  className="min-h-[38px] px-3.5 inline-flex items-center gap-1.5 rounded-xl bg-[rgba(var(--theme-primary-rgb),0.18)] hover:bg-[rgba(var(--theme-primary-rgb),0.3)] border border-[rgba(var(--theme-accent-rgb),0.4)] text-xs font-semibold text-cyan-50 whitespace-nowrap"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  <span>Replay Intro</span>
-                </button>
               </section>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
